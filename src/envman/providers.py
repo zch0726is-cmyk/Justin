@@ -1,0 +1,211 @@
+"""Package-manager backends. Each builds argv lists; execution goes through a Runner."""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+
+
+class ProviderError(Exception):
+    pass
+
+
+@dataclass
+class Result:
+    code: int
+    out: str = ""
+
+
+class Runner:
+    """Runs commands. dry_run only prints mutating commands; queries always run."""
+
+    def __init__(self, dry_run: bool = False):
+        self.dry_run = dry_run
+
+    def run(self, argv: list[str] | str, shell: bool = False) -> Result:
+        """Mutating command (install/update/remove)."""
+        print("$ " + (argv if isinstance(argv, str) else " ".join(argv)), file=sys.stderr)
+        if self.dry_run:
+            return Result(0)
+        return Result(subprocess.run(argv, shell=shell).returncode)
+
+    def query(self, argv: list[str] | str, shell: bool = False) -> Result:
+        try:
+            p = subprocess.run(argv, shell=shell, capture_output=True, text=True)
+        except FileNotFoundError:
+            return Result(127)
+        return Result(p.returncode, p.stdout.strip())
+
+
+class Provider:
+    name = ""
+
+    def __init__(self, runner: Runner, spec: dict):
+        self.r = runner
+        self.spec = spec
+        self.pkg = spec.get("package") or spec.get("name", "")
+
+    def install_cmd(self, version: str) -> list[str]: raise NotImplementedError
+    def update_cmd(self) -> list[str]: raise NotImplementedError
+    def remove_cmd(self) -> list[str]: raise NotImplementedError
+    def installed_version(self) -> str | None: raise NotImplementedError
+    def latest_version(self) -> str | None: return None
+
+    def install(self, version: str = "") -> bool:
+        return self.r.run(self.install_cmd(version)).code == 0
+
+    def update(self) -> bool:
+        return self.r.run(self.update_cmd()).code == 0
+
+    def remove(self) -> bool:
+        return self.r.run(self.remove_cmd()).code == 0
+
+
+def _sudo(argv: list[str]) -> list[str]:
+    import os
+    return argv if hasattr(os, "geteuid") and os.geteuid() == 0 else ["sudo", *argv]
+
+
+class Apt(Provider):
+    name = "apt"
+
+    def install_cmd(self, version):
+        pkg = f"{self.pkg}={version}" if version and version != "latest" else self.pkg
+        return _sudo(["apt-get", "install", "-y", pkg])
+
+    def update_cmd(self): return _sudo(["apt-get", "install", "-y", "--only-upgrade", self.pkg])
+    def remove_cmd(self): return _sudo(["apt-get", "remove", "-y", self.pkg])
+
+    def installed_version(self):
+        r = self.r.query(["dpkg-query", "-W", "-f=${Version}", self.pkg])
+        return r.out or None if r.code == 0 else None
+
+    def latest_version(self):
+        m = re.search(r"Candidate:\s*(\S+)", self.r.query(["apt-cache", "policy", self.pkg]).out)
+        return m.group(1) if m and m.group(1) != "(none)" else None
+
+
+class Brew(Provider):
+    name = "brew"
+
+    def install_cmd(self, version):
+        pkg = f"{self.pkg}@{version}" if version and version != "latest" else self.pkg
+        return ["brew", "install", pkg]
+
+    def update_cmd(self): return ["brew", "upgrade", self.pkg]
+    def remove_cmd(self): return ["brew", "uninstall", self.pkg]
+
+    def installed_version(self):
+        r = self.r.query(["brew", "list", "--versions", self.pkg])
+        parts = r.out.split()
+        return parts[-1] if r.code == 0 and len(parts) > 1 else None
+
+    def latest_version(self):
+        r = self.r.query(["brew", "info", "--json=v1", self.pkg])
+        try:
+            return json.loads(r.out)[0]["versions"]["stable"]
+        except (ValueError, KeyError, IndexError):
+            return None
+
+
+class Pip(Provider):
+    name = "pip"
+    py = [sys.executable, "-m", "pip"]
+
+    def install_cmd(self, version):
+        pkg = f"{self.pkg}=={version}" if version and version != "latest" else self.pkg
+        return [*self.py, "install", pkg]
+
+    def update_cmd(self): return [*self.py, "install", "--upgrade", self.pkg]
+    def remove_cmd(self): return [*self.py, "uninstall", "-y", self.pkg]
+
+    def installed_version(self):
+        r = self.r.query([*self.py, "show", self.pkg])
+        m = re.search(r"^Version:\s*(\S+)", r.out, re.M)
+        return m.group(1) if r.code == 0 and m else None
+
+    def latest_version(self):
+        m = re.match(r"\S+ \(([^)]+)\)", self.r.query([*self.py, "index", "versions", self.pkg]).out)
+        return m.group(1) if m else None
+
+
+class Npm(Provider):
+    name = "npm"
+
+    def install_cmd(self, version):
+        return ["npm", "install", "-g", f"{self.pkg}@{version or 'latest'}"]
+
+    def update_cmd(self): return ["npm", "install", "-g", f"{self.pkg}@latest"]
+    def remove_cmd(self): return ["npm", "uninstall", "-g", self.pkg]
+
+    def installed_version(self):
+        r = self.r.query(["npm", "ls", "-g", "--depth=0", "--json", self.pkg])
+        try:
+            return json.loads(r.out)["dependencies"][self.pkg]["version"]
+        except (ValueError, KeyError):
+            return None
+
+    def latest_version(self):
+        r = self.r.query(["npm", "view", self.pkg, "version"])
+        return r.out or None if r.code == 0 else None
+
+
+class Cargo(Provider):
+    name = "cargo"
+
+    def install_cmd(self, version):
+        cmd = ["cargo", "install", self.pkg]
+        return cmd + ["--version", version] if version and version != "latest" else cmd
+
+    def update_cmd(self): return ["cargo", "install", "--force", self.pkg]
+    def remove_cmd(self): return ["cargo", "uninstall", self.pkg]
+
+    def installed_version(self):
+        m = re.search(rf"^{re.escape(self.pkg)} v(\S+):", self.r.query(["cargo", "install", "--list"]).out, re.M)
+        return m.group(1) if m else None
+
+
+class Script(Provider):
+    """Fully user-defined: install / update / remove / version / latest shell commands."""
+    name = "script"
+
+    def _need(self, key: str) -> str:
+        if key not in self.spec:
+            raise ProviderError(f"script tool is missing '{key}' command")
+        return self.spec[key]
+
+    def _fmt(self, cmd: str, version: str = "") -> str:
+        return cmd.replace("{version}", version or "latest")
+
+    def install(self, version=""):
+        return self.r.run(self._fmt(self._need("install"), version), shell=True).code == 0
+
+    def update(self):
+        return self.r.run(self._fmt(self.spec.get("update") or self._need("install")), shell=True).code == 0
+
+    def remove(self):
+        return self.r.run(self._need("remove"), shell=True).code == 0
+
+    def installed_version(self):
+        if "version" not in self.spec:
+            return None
+        r = self.r.query(self.spec["version"], shell=True)
+        return r.out.splitlines()[0] if r.code == 0 and r.out else None
+
+    def latest_version(self):
+        if "latest" not in self.spec:
+            return None
+        r = self.r.query(self.spec["latest"], shell=True)
+        return r.out.splitlines()[0] if r.code == 0 and r.out else None
+
+
+PROVIDERS = {c.name: c for c in (Apt, Brew, Pip, Npm, Cargo, Script)}
+
+
+def get_provider(spec: dict, runner: Runner) -> Provider:
+    name = spec.get("provider")
+    if name not in PROVIDERS:
+        raise ProviderError(f"unknown provider {name!r} (available: {', '.join(PROVIDERS)})")
+    return PROVIDERS[name](runner, spec)

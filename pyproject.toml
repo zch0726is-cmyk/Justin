@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "envman"
+version = "0.1.0"
+description = "Switch between system environments (profiles) and manage tool install/update"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+envman = "envman.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

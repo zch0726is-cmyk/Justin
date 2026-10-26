@@ -1,0 +1,18 @@
+[tools.ripgrep]
+provider = "apt"        # apt | brew | pip | npm | cargo | script
+package = "ripgrep"
+
+[tools.httpie]
+provider = "pip"
+package = "httpie"
+
+[tools.prettier]
+provider = "npm"
+package = "prettier"
+
+[tools.uv]
+provider = "script"
+install = "curl -LsSf https://astral.sh/uv/install.sh | sh"
+update = "uv self update"
+remove = "rm -f ~/.local/bin/uv ~/.local/bin/uvx"
+version = "uv --version | awk '{print $2}'"

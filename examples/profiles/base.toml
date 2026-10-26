@@ -1,0 +1,7 @@
+description = "shared defaults"
+
+[env]
+EDITOR = "vim"
+
+[path]
+prepend = ["~/.local/bin"]

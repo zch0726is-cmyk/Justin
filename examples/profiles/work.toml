@@ -1,0 +1,10 @@
+description = "work machine"
+extends = "base"
+
+[env]
+HTTP_PROXY = "http://proxy.corp:8080"
+AWS_PROFILE = "work"
+
+[tools]
+ripgrep = "latest"
+httpie = "latest"
