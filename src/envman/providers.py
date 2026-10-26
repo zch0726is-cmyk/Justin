@@ -167,6 +167,36 @@ class Cargo(Provider):
         return m.group(1) if m else None
 
 
+class Flatpak(Provider):
+    name = "flatpak"
+
+    def install_cmd(self, version):
+        return ["flatpak", "install", "-y", self.spec.get("remote", "flathub"), self.pkg]
+
+    def update_cmd(self): return ["flatpak", "update", "-y", self.pkg]
+    def remove_cmd(self): return ["flatpak", "uninstall", "-y", self.pkg]
+
+    def installed_version(self):
+        r = self.r.query(["flatpak", "info", self.pkg])
+        m = re.search(r"^\s*Version:\s*(\S+)", r.out, re.M)
+        return (m.group(1) if m else "installed") if r.code == 0 else None
+
+
+class Snap(Provider):
+    name = "snap"
+
+    def install_cmd(self, version):
+        return _sudo(["snap", "install", self.pkg])
+
+    def update_cmd(self): return _sudo(["snap", "refresh", self.pkg])
+    def remove_cmd(self): return _sudo(["snap", "remove", self.pkg])
+
+    def installed_version(self):
+        r = self.r.query(["snap", "list", self.pkg])
+        lines = r.out.splitlines()
+        return lines[1].split()[1] if r.code == 0 and len(lines) > 1 else None
+
+
 class Script(Provider):
     """Fully user-defined: install / update / remove / version / latest shell commands."""
     name = "script"
@@ -201,7 +231,7 @@ class Script(Provider):
         return r.out.splitlines()[0] if r.code == 0 and r.out else None
 
 
-PROVIDERS = {c.name: c for c in (Apt, Brew, Pip, Npm, Cargo, Script)}
+PROVIDERS = {c.name: c for c in (Apt, Brew, Pip, Npm, Cargo, Flatpak, Snap, Script)}
 
 
 def get_provider(spec: dict, runner: Runner) -> Provider:

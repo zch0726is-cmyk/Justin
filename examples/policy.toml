@@ -1,0 +1,11 @@
+# ~/.config/envman/policy.toml — what the AI may do. allow | ask | deny
+protected_paths = ["~/Documents/finance"]   # never modified, in addition to built-ins
+
+[levels]
+read = "allow"      # inspection only
+write = "ask"       # backups, trash, chmod, dev-tool installs
+system = "ask"      # system packages, services, app/AI-tool permissions, cleanup tasks
+
+[actions]
+run_command = "deny"     # free-form shell; keep denied unless you really need it
+backup_files = "allow"
