@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -18,6 +20,15 @@ class Result:
     out: str = ""
 
 
+def _resolve(argv: list[str] | str) -> list[str] | str:
+    """On Windows, CreateProcess only finds .exe files; resolve npm.cmd, scoop.cmd, ... via PATHEXT."""
+    if sys.platform == "win32" and isinstance(argv, list) and argv:
+        found = shutil.which(argv[0])
+        if found:
+            return [found, *argv[1:]]
+    return argv
+
+
 class Runner:
     """Runs commands. dry_run only prints mutating commands; queries always run."""
 
@@ -29,14 +40,19 @@ class Runner:
         print("$ " + (argv if isinstance(argv, str) else " ".join(argv)), file=sys.stderr)
         if self.dry_run:
             return Result(0)
-        return Result(subprocess.run(argv, shell=shell).returncode)
+        try:
+            return Result(subprocess.run(_resolve(argv), shell=shell).returncode)
+        except FileNotFoundError:
+            print(f"command not found: {argv if isinstance(argv, str) else argv[0]}", file=sys.stderr)
+            return Result(127)
 
     def query(self, argv: list[str] | str, shell: bool = False) -> Result:
         try:
-            p = subprocess.run(argv, shell=shell, capture_output=True, text=True)
-        except FileNotFoundError:
+            p = subprocess.run(_resolve(argv), shell=shell, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace")
+        except (FileNotFoundError, OSError):
             return Result(127)
-        return Result(p.returncode, p.stdout.strip())
+        return Result(p.returncode, (p.stdout or "").strip())
 
 
 class Provider:
@@ -64,7 +80,6 @@ class Provider:
 
 
 def _sudo(argv: list[str]) -> list[str]:
-    import os
     return argv if hasattr(os, "geteuid") and os.geteuid() == 0 else ["sudo", *argv]
 
 
@@ -197,6 +212,116 @@ class Snap(Provider):
         return lines[1].split()[1] if r.code == 0 and len(lines) > 1 else None
 
 
+class Cask(Brew):
+    """Homebrew casks: macOS GUI apps."""
+    name = "cask"
+
+    def install_cmd(self, version): return ["brew", "install", "--cask", self.pkg]
+    def update_cmd(self): return ["brew", "upgrade", "--cask", self.pkg]
+    def remove_cmd(self): return ["brew", "uninstall", "--cask", self.pkg]
+
+    def installed_version(self):
+        r = self.r.query(["brew", "list", "--cask", "--versions", self.pkg])
+        parts = r.out.split()
+        return parts[-1] if r.code == 0 and len(parts) > 1 else None
+
+    def latest_version(self):
+        r = self.r.query(["brew", "info", "--cask", "--json=v2", self.pkg])
+        try:
+            return json.loads(r.out)["casks"][0]["version"]
+        except (ValueError, KeyError, IndexError):
+            return None
+
+
+class Mas(Provider):
+    """Mac App Store via `mas`; package is the numeric app id."""
+    name = "mas"
+
+    def install_cmd(self, version): return ["mas", "install", self.pkg]
+    def update_cmd(self): return ["mas", "upgrade", self.pkg]
+    def remove_cmd(self): return _sudo(["mas", "uninstall", self.pkg])
+
+    def installed_version(self):
+        for line in self.r.query(["mas", "list"]).out.splitlines():
+            m = re.match(rf"\s*{re.escape(self.pkg)}\s+.+\(([^)]*)\)\s*$", line)
+            if m:
+                return m.group(1)
+        return None
+
+
+_WINGET_ACCEPT = ["--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity"]
+
+
+class Winget(Provider):
+    """Windows Package Manager; package is the winget id, e.g. Git.Git."""
+    name = "winget"
+
+    def install_cmd(self, version):
+        cmd = ["winget", "install", "--id", self.pkg, "--exact", *_WINGET_ACCEPT]
+        return cmd + ["--version", version] if version and version != "latest" else cmd
+
+    def update_cmd(self): return ["winget", "upgrade", "--id", self.pkg, "--exact", *_WINGET_ACCEPT]
+    def remove_cmd(self): return ["winget", "uninstall", "--id", self.pkg, "--exact", "--disable-interactivity"]
+
+    def installed_version(self):
+        r = self.r.query(["winget", "list", "--id", self.pkg, "--exact", "--accept-source-agreements"])
+        for line in r.out.splitlines():
+            cols = re.split(r"\s{2,}", line.strip())
+            for i, c in enumerate(cols[:-1]):
+                if c.lower() == self.pkg.lower():
+                    return cols[i + 1]
+        return None
+
+    def latest_version(self):
+        r = self.r.query(["winget", "show", "--id", self.pkg, "--exact", "--accept-source-agreements"])
+        m = re.search(r"^Version:\s*(\S+)", r.out, re.M)
+        return m.group(1) if m else None
+
+
+class Scoop(Provider):
+    name = "scoop"
+
+    def install_cmd(self, version):
+        return ["scoop", "install", f"{self.pkg}@{version}" if version and version != "latest" else self.pkg]
+
+    def update_cmd(self): return ["scoop", "update", self.pkg]
+    def remove_cmd(self): return ["scoop", "uninstall", self.pkg]
+
+    def installed_version(self):
+        root = os.environ.get("SCOOP") or os.path.join(os.path.expanduser("~"), "scoop")
+        try:
+            with open(os.path.join(root, "apps", self.pkg, "current", "manifest.json"), encoding="utf-8") as f:
+                return json.load(f).get("version")
+        except (OSError, ValueError):
+            return None
+
+
+class Choco(Provider):
+    """Chocolatey; needs an elevated terminal."""
+    name = "choco"
+
+    def install_cmd(self, version):
+        cmd = ["choco", "install", self.pkg, "-y", "--no-progress"]
+        return cmd + ["--version", version] if version and version != "latest" else cmd
+
+    def update_cmd(self): return ["choco", "upgrade", self.pkg, "-y", "--no-progress"]
+    def remove_cmd(self): return ["choco", "uninstall", self.pkg, "-y"]
+
+    def installed_version(self):
+        for line in self.r.query(["choco", "list", "--exact", self.pkg, "-r"]).out.splitlines():
+            name, _, ver = line.partition("|")
+            if name.lower() == self.pkg.lower():
+                return ver
+        return None
+
+    def latest_version(self):
+        for line in self.r.query(["choco", "search", "--exact", self.pkg, "-r"]).out.splitlines():
+            name, _, ver = line.partition("|")
+            if name.lower() == self.pkg.lower():
+                return ver
+        return None
+
+
 class Script(Provider):
     """Fully user-defined: install / update / remove / version / latest shell commands."""
     name = "script"
@@ -231,7 +356,8 @@ class Script(Provider):
         return r.out.splitlines()[0] if r.code == 0 and r.out else None
 
 
-PROVIDERS = {c.name: c for c in (Apt, Brew, Pip, Npm, Cargo, Flatpak, Snap, Script)}
+PROVIDERS = {c.name: c for c in (Apt, Brew, Cask, Mas, Pip, Npm, Cargo, Flatpak, Snap,
+                                    Winget, Scoop, Choco, Script)}
 
 
 def get_provider(spec: dict, runner: Runner) -> Provider:

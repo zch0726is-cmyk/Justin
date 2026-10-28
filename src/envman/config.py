@@ -13,9 +13,13 @@ class ConfigError(Exception):
 
 
 def home() -> Path:
-    """Config root: $ENVMAN_HOME or ~/.config/envman."""
+    """Config root: $ENVMAN_HOME, else %APPDATA%\\envman on Windows, else ~/.config/envman."""
     env = os.environ.get("ENVMAN_HOME")
-    return Path(env).expanduser() if env else Path.home() / ".config" / "envman"
+    if env:
+        return Path(env).expanduser()
+    if os.name == "nt":
+        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "envman"
+    return Path.home() / ".config" / "envman"
 
 
 def expand(value: str) -> str:
@@ -33,8 +37,7 @@ class Profile:
 
 def _read_toml(path: Path) -> dict:
     try:
-        with path.open("rb") as f:
-            return tomllib.load(f)
+        return tomllib.loads(path.read_text(encoding="utf-8-sig"))  # tolerate BOMs from Windows editors
     except FileNotFoundError:
         raise ConfigError(f"not found: {path}") from None
     except tomllib.TOMLDecodeError as e:
@@ -85,11 +88,11 @@ def state_path() -> Path:
 
 def load_state() -> dict:
     try:
-        return json.loads(state_path().read_text())
+        return json.loads(state_path().read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return {"installed": {}}
 
 
 def save_state(state: dict) -> None:
     state_path().parent.mkdir(parents=True, exist_ok=True)
-    state_path().write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
+    state_path().write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")

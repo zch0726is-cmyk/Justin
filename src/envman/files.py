@@ -14,6 +14,7 @@ import time
 import uuid
 from pathlib import Path
 
+from . import platforms
 from .config import ConfigError, home
 from .policy import is_secret, protected_reason
 
@@ -88,24 +89,10 @@ def disk_usage(path: str, top: int = 15) -> list[dict]:
     return [{**r, "human": human(r["size"])} for r in rows[:top]]
 
 
-def _junk_candidates() -> list[tuple[Path, str]]:
-    h = Path.home()
-    return [
-        (h / ".cache", "user cache (apps rebuild it)"),
-        (h / "Library" / "Caches", "macOS user caches"),
-        (h / ".npm" / "_cacache", "npm cache"),
-        (h / ".cache" / "pip", "pip cache"),
-        (h / ".gradle" / "caches", "gradle cache"),
-        (h / ".local" / "share" / "Trash", "desktop trash"),
-        (h / ".Trash", "macOS trash"),
-        (h / "Library" / "Developer" / "Xcode" / "DerivedData", "Xcode build data"),
-    ]
-
-
 def find_junk(min_size: int = 1 << 20, scan_dir: str | None = None, old_days: int = 30) -> list[dict]:
     """Non-essential files: caches, trash, build leftovers, old logs/tmp files."""
     out = []
-    for p, why in _junk_candidates():
+    for p, why in platforms.current().junk_candidates():
         if p.exists():
             s = _size(p)
             if s >= min_size:
@@ -152,13 +139,13 @@ def backup(paths: list[str], label: str = "") -> dict:
             tar.add(s, arcname=str(s).lstrip("/\\").replace(":", ""))
     meta = {"id": bid, "created": int(time.time()), "paths": [str(s) for s in srcs],
             "size": archive.stat().st_size}
-    (backups_dir() / f"{bid}.json").write_text(json.dumps(meta, indent=2))
+    (backups_dir() / f"{bid}.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return meta
 
 
 def list_backups() -> list[dict]:
     d = backups_dir()
-    return [json.loads(f.read_text()) for f in sorted(d.glob("*.json"))] if d.is_dir() else []
+    return [json.loads(f.read_text(encoding="utf-8-sig")) for f in sorted(d.glob("*.json"))] if d.is_dir() else []
 
 
 def restore_backup(bid: str, dest: str | None = None) -> str:
@@ -192,7 +179,7 @@ def trash(paths: list[str]) -> list[dict]:
         size = _size(p)
         shutil.move(str(p), str(slot / p.name))
         meta = {"id": tid, "original": str(p), "deleted": int(time.time()), "size": size}
-        (slot / ".envman-trash.json").write_text(json.dumps(meta))
+        (slot / ".envman-trash.json").write_text(json.dumps(meta), encoding="utf-8")
         moved.append(meta)
     return moved
 
@@ -205,7 +192,7 @@ def list_trash() -> list[dict]:
     for slot in sorted(d.iterdir()):
         m = slot / ".envman-trash.json"
         if m.exists():
-            out.append(json.loads(m.read_text()))
+            out.append(json.loads(m.read_text(encoding="utf-8-sig")))
     return out
 
 
@@ -214,7 +201,7 @@ def restore_trash(tid: str) -> str:
     m = slot / ".envman-trash.json"
     if not m.exists():
         raise ConfigError(f"no such trash item: {tid}")
-    meta = json.loads(m.read_text())
+    meta = json.loads(m.read_text(encoding="utf-8-sig"))
     orig = Path(meta["original"])
     if orig.exists():
         raise ConfigError(f"{orig} exists again; move it away first")
@@ -238,40 +225,19 @@ def empty_trash(older_days: int = 30) -> dict:
 # ---- permissions on files ----------------------------------------------------------
 
 def chmod(path: str, mode: str) -> str:
-    """mode is octal like '600' or '755'."""
+    """POSIX: octal mode like '600'. Windows: '600' means owner-only access (icacls)."""
     p = _abs(path)
     why = protected_reason(p)
     if why:
-        raise ConfigError(f"refusing to chmod {p}: {why}")
+        raise ConfigError(f"refusing to change permissions of {p}: {why}")
+    if not p.exists():
+        raise ConfigError(f"not found: {p}")
     try:
-        m = int(mode, 8)
-    except ValueError:
-        raise ConfigError(f"mode must be octal, got {mode!r}") from None
-    if m & 0o002:
-        raise ConfigError("refusing to make a path world-writable")
-    os.chmod(p, m)
-    return stat.filemode(p.stat().st_mode)
+        return platforms.current().set_mode(p, mode)
+    except ValueError as e:
+        raise ConfigError(str(e)) from None
 
 
 def find_loose_permissions(path: str, limit: int = 50) -> list[dict]:
-    """World-writable files, and secret-looking files readable by group/others."""
-    out = []
-    for root, dirs, names in os.walk(_abs(path), onerror=lambda e: None):
-        dirs[:] = [d for d in dirs if d not in ("node_modules", ".git", "proc")]
-        for n in names:
-            p = Path(root, n)
-            try:
-                st = p.lstat()
-            except OSError:
-                continue
-            if stat.S_ISLNK(st.st_mode):
-                continue
-            mode = st.st_mode
-            if mode & 0o002:
-                out.append({"path": str(p), "mode": stat.filemode(mode), "issue": "world-writable"})
-            elif is_secret(p) and mode & 0o077:
-                out.append({"path": str(p), "mode": stat.filemode(mode),
-                            "issue": "secret readable by others (suggest 600)"})
-            if len(out) >= limit:
-                return out
-    return out
+    """World-writable files and secret-looking files others can read."""
+    return platforms.current().loose_permissions(_abs(path), limit)

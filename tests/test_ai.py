@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest import mock
 
-from envman import aitools, files, policy
+from envman import aitools, files, platforms, policy
 from envman.ai.agent import Agent
 from envman.providers import Runner
 
@@ -18,7 +18,10 @@ class Base(unittest.TestCase):
         root = Path(self.tmp.name)
         self.fake_home = root / "home"
         self.fake_home.mkdir()
-        patches = [mock.patch.dict(os.environ, {"ENVMAN_HOME": str(root / "envman"), "HOME": str(self.fake_home)}),
+        local = self.fake_home / "AppData" / "Local"
+        env = {"ENVMAN_HOME": str(root / "envman"), "HOME": str(self.fake_home),
+               "USERPROFILE": str(self.fake_home), "LOCALAPPDATA": str(local), "TEMP": str(local / "Temp")}
+        patches = [mock.patch.dict(os.environ, env),
                    mock.patch("pathlib.Path.home", return_value=self.fake_home),
                    mock.patch.object(aitools, "H", self.fake_home)]
         for p in patches:
@@ -40,8 +43,9 @@ class PolicyTests(Base):
 
     def test_protected(self):
         h = self.fake_home
-        self.assertIsNotNone(policy.protected_reason("/etc/hosts"))
-        self.assertIsNotNone(policy.protected_reason("/"))
+        sys_root = platforms.current().protected_roots()[0]
+        self.assertIsNotNone(policy.protected_reason(os.path.join(sys_root, "hosts")))
+        self.assertIsNotNone(policy.protected_reason(os.path.abspath(os.sep)))
         self.assertIsNotNone(policy.protected_reason(h))
         self.assertIsNotNone(policy.protected_reason(h / ".ssh" / "id_rsa"))
         self.assertIsNotNone(policy.protected_reason(os.environ["ENVMAN_HOME"] + "/backups"))
@@ -66,24 +70,25 @@ class FileTests(Base):
 
     def test_refusals(self):
         with self.assertRaises(Exception):
-            files.trash(["/etc/hostname"])
+            files.trash([os.path.join(platforms.current().protected_roots()[0], "x")])
         with self.assertRaises(Exception):
             files.read_text(str(self.fake_home / ".env"))
         f = self.fake_home / "x"
         f.write_text("")
         with self.assertRaises(Exception):
             files.chmod(str(f), "777")
-        self.assertEqual(files.chmod(str(f), "600"), "-rw-------")
+        if os.name != "nt":
+            self.assertEqual(files.chmod(str(f), "600"), "-rw-------")
 
     def test_junk_scan(self):
-        cache = self.fake_home / ".cache"
-        cache.mkdir()
-        (cache / "blob").write_bytes(b"0" * 2048)
+        cand = [p for p, _ in platforms.current().junk_candidates() if self.fake_home in p.parents][0]
+        cand.mkdir(parents=True)
+        (cand / "blob").write_bytes(b"0" * 2048)
         proj = self.fake_home / "proj" / "__pycache__"
         proj.mkdir(parents=True)
         (proj / "m.pyc").write_bytes(b"0" * 2048)
-        rows = files.find_junk(min_size=1024, scan_dir=str(self.fake_home / "proj"))
-        self.assertEqual({Path(r["path"]).name for r in rows}, {".cache", "__pycache__"})
+        found = {r["path"] for r in files.find_junk(min_size=1024, scan_dir=str(self.fake_home / "proj"))}
+        self.assertTrue({str(cand), str(proj)} <= found)
 
 
 class AiToolsTests(Base):

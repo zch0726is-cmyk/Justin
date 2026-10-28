@@ -49,7 +49,7 @@ def load_ai_config() -> dict:
     cfg = dict(DEFAULTS)
     if p.exists():
         try:
-            cfg.update(tomllib.loads(p.read_text()))
+            cfg.update(tomllib.loads(p.read_text(encoding="utf-8-sig")))
         except tomllib.TOMLDecodeError as e:
             raise ConfigError(f"invalid ai.toml: {e}") from None
     return cfg

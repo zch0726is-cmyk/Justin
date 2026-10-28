@@ -12,22 +12,14 @@ import time
 import tomllib
 from pathlib import Path
 
+from . import platforms
 from .config import ConfigError, home
+from .platforms.base import looks_secret
 
 DECISIONS = ("allow", "ask", "deny")
 RISKS = ("read", "write", "system")
 DEFAULT_LEVELS = {"read": "allow", "write": "ask", "system": "ask"}
 DEFAULT_ACTIONS = {"run_command": "deny"}  # free-form shell is off unless the user opts in
-
-# Never touched by trash/chmod/restore, regardless of policy.
-SYSTEM_PROTECTED = [
-    "/", "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/proc", "/root",
-    "/run", "/sbin", "/sys", "/usr", "/var/lib", "/System", "/Library", "/private/etc",
-    "C:\\Windows", "C:\\Program Files",
-]
-HOME_PROTECTED = [".ssh", ".gnupg", ".config/envman", ".password-store", ".aws/credentials", ".kube/config"]
-SECRET_NAMES = ("id_rsa", "id_ed25519", "id_ecdsa", ".env", "credentials", ".netrc", ".pgpass")
-SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".kdbx")
 
 
 def policy_path() -> Path:
@@ -38,7 +30,7 @@ def load_policy() -> dict:
     data: dict = {}
     if policy_path().exists():
         try:
-            data = tomllib.loads(policy_path().read_text())
+            data = tomllib.loads(policy_path().read_text(encoding="utf-8-sig"))
         except tomllib.TOMLDecodeError as e:
             raise ConfigError(f"invalid policy.toml: {e}") from None
     levels = {**DEFAULT_LEVELS, **data.get("levels", {})}
@@ -58,7 +50,7 @@ def save_policy(pol: dict) -> None:
     lines += ["", "[actions]"]
     lines += [f"{k} = {_toml_str(v)}" for k, v in sorted(pol["actions"].items())]
     policy_path().parent.mkdir(parents=True, exist_ok=True)
-    policy_path().write_text("\n".join(lines) + "\n")
+    policy_path().write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def set_rule(target: str, decision: str) -> None:
@@ -86,25 +78,31 @@ def _under(p: Path, root: Path) -> bool:
 
 
 def protected_reason(path: str | Path, pol: dict | None = None) -> str | None:
-    """Why `path` must not be modified, or None if it may be."""
+    """Why `path` must not be modified, or None if it may be.
+
+    Never touched, whatever the policy says: the filesystem root, the OS's system
+    directories, the home directory itself, credential stores, envman's own data,
+    and paths the user listed in policy.toml.
+    """
+    plat = platforms.current()
     p = _norm(path)
     real = Path(os.path.realpath(p))
     h = Path.home()
-    if h in (p, real):
+    h_real = Path(os.path.realpath(h))
+    if p in (h, h_real) or real in (h, h_real):
         return "home directory itself"
     for cand in (p, real):
-        in_home = _under(cand, h)  # home may itself live under a system path (e.g. /root)
-        for root in SYSTEM_PROTECTED if not in_home else ():
-            r = Path(root)
-            if r == Path("/"):
-                if cand == r:
-                    return "filesystem root"
-            elif _under(cand, r):
+        if cand == Path(cand.anchor):
+            return "filesystem root"
+        # home may itself live under a system path (/root, or /private/var/... via a symlink on macOS)
+        in_home = _under(cand, h) or _under(cand, h_real)
+        for root in plat.protected_roots() if not in_home else ():
+            if _under(cand, Path(root)):
                 return f"system path {root}"
         if _under(cand, home()):
             return "envman's own data (backups, trash, policy)"
-        for rel in HOME_PROTECTED:
-            if _under(cand, h / rel):
+        for rel in plat.home_protected:
+            if _under(cand, h / rel) or _under(cand, h_real / rel):
                 return f"protected path ~/{rel}"
         for extra in (pol or load_policy())["protected_paths"]:
             if _under(cand, _norm(extra)):
@@ -114,8 +112,7 @@ def protected_reason(path: str | Path, pol: dict | None = None) -> str | None:
 
 def is_secret(path: str | Path) -> bool:
     p = _norm(path)
-    return (p.name in SECRET_NAMES or p.name.startswith(".env") or p.suffix in SECRET_SUFFIXES
-            or any(_under(p, Path.home() / rel) for rel in HOME_PROTECTED))
+    return looks_secret(p) or any(_under(p, Path.home() / rel) for rel in platforms.current().home_protected)
 
 
 # ---- audit log -------------------------------------------------------------
@@ -128,13 +125,13 @@ def audit(action: str, args: dict, decision: str, ok: bool | None = None, source
     rec = {"ts": int(time.time()), "source": source, "action": action, "args": args,
            "decision": decision, "ok": ok}
     audit_path().parent.mkdir(parents=True, exist_ok=True)
-    with audit_path().open("a") as f:
+    with audit_path().open("a", encoding="utf-8") as f:
         f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
 
 
 def read_audit(n: int = 20) -> list[dict]:
     try:
-        lines = audit_path().read_text().splitlines()
+        lines = audit_path().read_text(encoding="utf-8-sig").splitlines()
     except FileNotFoundError:
         return []
     return [json.loads(x) for x in lines[-n:] if x.strip()]

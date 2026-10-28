@@ -1,0 +1,28 @@
+{
+    "version": "{version}",
+    "description": "Environment switching, software management and an AI system assistant",
+    "homepage": "https://github.com/{repo}",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/{repo}/releases/download/v{version}/envman-windows-x64.zip",
+            "hash": "{sha_windows_x64}"
+        }
+    },
+    "extract_dir": "envman",
+    "bin": "envman.exe",
+    "notes": [
+        "Enable profile switching: add this line to $PROFILE",
+        "  envman init powershell | Out-String | Invoke-Expression",
+        "AI assistant: set ANTHROPIC_API_KEY, then run `envman ai`."
+    ],
+    "checkver": {
+        "github": "https://github.com/{repo}"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/{repo}/releases/download/v$version/envman-windows-x64.zip"
+            }
+        }
+    }
+}

@@ -58,7 +58,7 @@ def show(tool: str) -> dict:
         return res
     if tool == "codex":
         p = KNOWN["codex"]["configs"][0]
-        data = tomllib.loads(p.read_text()) if p.exists() else {}
+        data = tomllib.loads(p.read_text(encoding="utf-8-sig")) if p.exists() else {}
         return {k: data.get(k, "(default)") for k in CODEX_VALUES}
     if tool in KNOWN:
         return {"configs": [str(c) for c in KNOWN[tool]["configs"] if c.exists()],
@@ -75,7 +75,7 @@ def _claude_path() -> Path:
 def _claude_load() -> dict:
     p = _claude_path()
     try:
-        return json.loads(p.read_text()) if p.exists() else {}
+        return json.loads(p.read_text(encoding="utf-8-sig")) if p.exists() else {}
     except json.JSONDecodeError as e:
         raise ConfigError(f"{p} is not valid JSON: {e}") from None
 
@@ -84,8 +84,8 @@ def _claude_save(cfg: dict) -> None:
     p = _claude_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     if p.exists():
-        p.with_suffix(".json.envman-bak").write_text(p.read_text())
-    p.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+        p.with_suffix(".json.envman-bak").write_text(p.read_text(encoding="utf-8-sig"))
+    p.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def claude_rule(kind: str, rule: str, remove: bool = False) -> list[str]:
@@ -123,7 +123,7 @@ def codex_set(key: str, value: str) -> None:
     if key not in CODEX_VALUES or value not in CODEX_VALUES[key]:
         raise ConfigError(f"valid: {CODEX_VALUES}")
     p = KNOWN["codex"]["configs"][0]
-    text = p.read_text() if p.exists() else ""
+    text = p.read_text(encoding="utf-8-sig") if p.exists() else ""
     line = f'{key} = "{value}"'
     pat = re.compile(rf"^{key}\s*=.*$", re.M)
     if pat.search(text.split("\n[", 1)[0]):
@@ -133,4 +133,4 @@ def codex_set(key: str, value: str) -> None:
         text = line + "\n" + text  # top-level keys must precede tables
     tomllib.loads(text)  # refuse to write something Codex could not parse
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text)
+    p.write_text(text, encoding="utf-8")

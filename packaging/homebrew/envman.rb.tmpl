@@ -1,0 +1,35 @@
+# Rendered by scripts/render_manifests.py at release time; put the result in a tap
+# repository (e.g. <owner>/homebrew-tap/Formula/envman.rb).
+class Envman < Formula
+  desc "Environment switching, software management and an AI system assistant"
+  homepage "https://github.com/{repo}"
+  version "{version}"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/{repo}/releases/download/v{version}/envman-macos-arm64.tar.gz"
+      sha256 "{sha_macos_arm64}"
+    end
+    on_intel do
+      url "https://github.com/{repo}/releases/download/v{version}/envman-macos-x86_64.tar.gz"
+      sha256 "{sha_macos_x86_64}"
+    end
+  end
+
+  def install
+    libexec.install Dir["*"]
+    bin.install_symlink libexec/"envman"
+  end
+
+  def caveats
+    <<~EOS
+      Enable profile switching in your shell:
+        echo 'eval "$(envman init zsh)"' >> ~/.zshrc
+      AI assistant: export ANTHROPIC_API_KEY=... then run `envman ai`.
+    EOS
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/envman --version")
+  end
+end

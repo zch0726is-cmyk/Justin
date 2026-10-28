@@ -6,7 +6,7 @@ import sys
 
 import json
 
-from . import __version__, aitools, apps, config, files, policy, shell, system, tools
+from . import __version__, aitools, apps, config, files, platforms, policy, shell, system, tools
 from .providers import ProviderError, Runner
 
 PROFILE_TEMPLATE = """\
@@ -25,6 +25,8 @@ prepend = []   # e.g. ["~/.local/bin"]
 
 
 def _default_shell() -> str:
+    if os.name == "nt":
+        return "powershell"
     s = os.path.basename(os.environ.get("SHELL", "bash"))
     return s if s in shell.SHELLS else "bash"
 
@@ -73,7 +75,7 @@ def cmd_profile(a) -> int:
             print(f"{f} already exists", file=sys.stderr)
             return 1
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(PROFILE_TEMPLATE.format(name=a.name))
+        f.write_text(PROFILE_TEMPLATE.format(name=a.name), encoding="utf-8")
         print(f"created {f}")
     return 0
 
@@ -246,7 +248,8 @@ def cmd_app(a) -> int:
             print(f"{x['source']:<8}{x['name']:<40}{x['version']}")
         return 0
     if not a.source:
-        print("--source is required (apt, brew, flatpak, snap, pip, npm, cargo, macos)", file=sys.stderr)
+        print("--source is required; sources here: " + ", ".join(apps.detected_sources(r))
+              + "; installers: " + ", ".join(platforms.current(r).install_sources), file=sys.stderr)
         return 2
     name = a.args[0]
     if a.action == "install":
@@ -281,6 +284,41 @@ def cmd_aitools(a) -> int:
     return 0
 
 
+def cmd_doctor(a) -> int:
+    """Report platform, config location, AI readiness and shell integration."""
+    import shutil
+    plat = platforms.current()
+    try:
+        import anthropic
+        sdk = f"anthropic {anthropic.__version__}"
+    except ImportError:
+        sdk = "missing (pip install 'envman[ai]')"
+    creds = [k for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE") if os.environ.get(k)]
+    rows = [
+        ("envman", __version__),
+        ("platform", f"{plat.name} — {plat.os_name()}"),
+        ("admin", "yes" if plat.is_admin() else "no"),
+        ("config dir", str(config.home())),
+        ("shell", _default_shell()),
+        ("active profile", os.environ.get("ENVMAN_ACTIVE", "none")),
+        ("shell hook", _hook_hint()),
+        ("AI SDK", sdk),
+        ("AI credentials", ", ".join(creds) or "env var not set (ANTHROPIC_API_KEY or `ant auth login`)"),
+        ("installers", ", ".join(s for s in plat.install_sources if shutil.which({"cask": "brew"}.get(s, s)))
+         or "none found"),
+        ("app sources", ", ".join(plat.app_sources()) or "none"),
+    ]
+    for k, v in rows:
+        print(f"{k:<16}{v}")
+    return 0
+
+
+def _hook_hint() -> str:
+    sh = _default_shell()
+    return {"powershell": "envman init powershell | Out-String | Invoke-Expression  # in $PROFILE",
+            "fish": "envman init fish | source  # in config.fish"}.get(sh, f'eval "$(envman init {sh})"  # in ~/.{sh}rc')
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="envman", description="Environment switching & tool management")
     p.add_argument("--version", action="version", version=__version__)
@@ -300,6 +338,7 @@ def build_parser() -> argparse.ArgumentParser:
         s.set_defaults(fn=fn)
 
     sub.add_parser("current", help="show active profile").set_defaults(fn=cmd_current)
+    sub.add_parser("doctor", help="check platform, config, AI and shell setup").set_defaults(fn=cmd_doctor)
 
     s = sub.add_parser("profile", help="list/show/create profiles")
     s.add_argument("action", choices=["list", "show", "new"])
@@ -348,7 +387,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("app", help="installed software and app permissions")
     s.add_argument("action", choices=["list", "install", "remove", "perms", "perm-set"])
     s.add_argument("args", nargs="*")
-    s.add_argument("--source", help="apt | brew | flatpak | snap | pip | npm | cargo | macos")
+    s.add_argument("--source", help="linux: apt brew flatpak snap | macOS: apps brew cask mas | "
+                                    "Windows: programs winget scoop choco | any: pip npm cargo")
     s.set_defaults(fn=cmd_app)
 
     s = sub.add_parser("aitools", help="AI tools on this machine and their permissions")
@@ -360,7 +400,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    a = build_parser().parse_args(argv)
+    parser = build_parser()
+    a, extra = parser.parse_known_args(argv)
+    if extra and a.cmd == "app" and a.action == "perm-set":
+        a.args += extra  # flatpak override flags such as --nofilesystem=home are values here
+    elif extra:
+        parser.error("unrecognized arguments: " + " ".join(extra))
     if a.cmd == "profile" and a.action in ("show", "new") and not a.name:
         print("profile name required", file=sys.stderr)
         return 2

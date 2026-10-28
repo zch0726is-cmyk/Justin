@@ -55,7 +55,8 @@ def _run_command(a: dict, r: Runner) -> dict:
 action("system_info", "read", "OS, CPU, memory, disk, available package managers.")(lambda a, r: system.info())
 action("top_processes", "read", "Processes using the most memory.", {"n": I})(
     lambda a, r: system.top_processes(r, a.get("n", 10)))
-action("list_services", "read", "Services that start automatically.")(lambda a, r: system.services(r))
+action("list_services", "read", "Things that start automatically: systemd units (Linux); launchd agents/daemons "
+       "and login items (macOS); startup apps ('startup:<name>') and auto-start services (Windows).")(lambda a, r: system.services(r))
 action("analyze_system", "read", "Read-only health checks; findings may name an optimization task.")(
     lambda a, r: system.analyze(r))
 action("list_optimizations", "read", "Optimization tasks available on this machine.")(
@@ -79,9 +80,11 @@ action("show_profile", "read", "Resolved profile (env, PATH, tools).", {"name": 
     lambda a, r: config.load_profile(a["name"]).__dict__)
 action("tool_status", "read", "Registered dev tools, installed and latest versions.")(
     lambda a, r: tools.status(r, with_latest=True))
-action("list_apps", "read", "Installed software (apt/brew/flatpak/snap/macOS apps), optional filter.",
+action("list_apps", "read", "Installed software, optional name filter. Sources: Linux apt/brew/flatpak/snap; "
+       "macOS apps/brew/mas; Windows programs/scoop/choco. Omit source to search all.",
        {"query": S, "source": S})(lambda a, r: apps.list_apps(r, a.get("source"), a.get("query", ""))[:300])
-action("app_permissions", "read", "Sandbox permissions of an app (flatpak, snap).",
+action("app_permissions", "read", "Privacy/sandbox permissions of an app. source: flatpak or snap (Linux), "
+       "apps (macOS privacy/TCC), programs (Windows camera/microphone/location... consent).",
        {"name": S, "source": S}, ["name", "source"])(
     lambda a, r: apps.permissions(a["name"], a["source"], r))
 action("scan_ai_tools", "read", "Detect AI tools, their config files, and which API-key env vars are exposed.")(
@@ -115,15 +118,19 @@ action("empty_trash", "system", "PERMANENTLY delete trash items older than N day
     lambda a, r: files.empty_trash(a.get("older_days", 30)))
 action("run_optimization", "system", "Run one task from list_optimizations (cache cleanup, journal vacuum, ...).",
        {"task": S}, ["task"])(lambda a, r: system.run_task(a["task"], r))
-action("set_service", "system", "Enable or disable an auto-start systemd service.",
+action("set_service", "system", "Enable or disable something from list_services (systemd unit, launchd label, "
+       "'loginitem:<name>', 'startup:<name>' or Windows service name).",
        {"name": S, "enabled": B}, ["name", "enabled"])(lambda a, r: system.set_service(a["name"], a["enabled"], r))
-action("app_install", "system", "Install system software via apt/brew/flatpak/snap/pip/npm/cargo.",
+action("app_install", "system", "Install software. source: apt/flatpak/snap (Linux), brew/cask/mas (macOS), "
+       "winget/scoop/choco (Windows), pip/npm/cargo anywhere.",
        {"name": S, "source": S, "version": S}, ["name", "source"])(
     lambda a, r: apps.install(a["name"], a["source"], r, a.get("version", "")))
 action("app_remove", "system", "Uninstall system software.", {"name": S, "source": S}, ["name", "source"])(
     lambda a, r: apps.remove(a["name"], a["source"], r))
-action("set_app_permission", "system", "Change an app's sandbox permission. flatpak: override flag like "
-       "'--nofilesystem=home'; snap: 'connect|disconnect app:plug'; macos: 'reset Camera'.",
+action("set_app_permission", "system", "Change an app's permission. flatpak: override flag like "
+       "'--nofilesystem=home'; snap: 'connect|disconnect app:plug'; macOS (source apps): 'reset Camera' "
+       "revokes, 'open Camera' shows the settings pane; Windows (source programs): 'deny webcam' / "
+       "'allow microphone'.",
        {"name": S, "source": S, "change": S}, ["name", "source", "change"])(
     lambda a, r: apps.set_permission(a["name"], a["source"], a["change"], r))
 action("set_ai_tool_permission", "system", "Edit an AI tool's permissions. claude-code: kind=allow|ask|deny, "

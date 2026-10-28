@@ -6,26 +6,42 @@ is tracked in ENVMAN_* variables so switching reverts the previous profile first
 """
 from __future__ import annotations
 
+import os
 import shlex
 from collections.abc import Mapping
 
 from .config import Profile
 
-SHELLS = ("bash", "zsh", "fish")
+SHELLS = ("bash", "zsh", "fish", "powershell")
+
+
+def _ps_quote(v: str) -> str:
+    return "'" + v.replace("'", "''") + "'"
 
 
 def _export(shell: str, k: str, v: str) -> str:
     if shell == "fish":
         return f"set -gx {k} {shlex.quote(v)}"
+    if shell == "powershell":
+        return f"$env:{k} = {_ps_quote(v)}"
     return f"export {k}={shlex.quote(v)}"
 
 
 def _unset(shell: str, k: str) -> str:
-    return f"set -e {k}" if shell == "fish" else f"unset {k}"
+    if shell == "fish":
+        return f"set -e {k}"
+    if shell == "powershell":
+        return f"Remove-Item Env:{k} -ErrorAction SilentlyContinue"
+    return f"unset {k}"
 
 
-def _split(v: str | None) -> list[str]:
-    return [x for x in (v or "").split(":") if x]
+def path_sep(shell: str) -> str:
+    """PATH separator as seen by this shell: ';' for PowerShell on Windows, else ':'."""
+    return os.pathsep if shell == "powershell" else ":"
+
+
+def _split(v: str | None, sep: str = ":") -> list[str]:
+    return [x for x in (v or "").split(sep) if x]
 
 
 def deactivate_lines(environ: Mapping[str, str], shell: str) -> tuple[list[str], dict[str, str]]:
@@ -43,10 +59,11 @@ def deactivate_lines(environ: Mapping[str, str], shell: str) -> tuple[list[str],
             lines.append(_unset(shell, k))
             env.pop(k, None)
         env.pop(f"ENVMAN_ORIG_{k}", None)
-    added = _split(env.get("ENVMAN_PATH"))
+    sep = path_sep(shell)
+    added = _split(env.get("ENVMAN_PATH"), sep)
     if added:
-        path = [p for p in _split(env.get("PATH")) if p not in added]
-        env["PATH"] = ":".join(path)
+        path = [p for p in _split(env.get("PATH"), sep) if p not in added]
+        env["PATH"] = sep.join(path)
         lines.append(_export(shell, "PATH", env["PATH"]))
     for k in ("ENVMAN_ACTIVE", "ENVMAN_VARS", "ENVMAN_PATH"):
         lines.append(_unset(shell, k))
@@ -63,10 +80,11 @@ def activate_script(profile: Profile | None, environ: Mapping[str, str], shell: 
                 lines.append(_export(shell, f"ENVMAN_ORIG_{k}", env[k]))
             lines.append(_export(shell, k, v))
         if profile.path_prepend:
-            cur = _split(env.get("PATH"))
+            sep = path_sep(shell)
+            cur = _split(env.get("PATH"), sep)
             new = profile.path_prepend + [p for p in cur if p not in profile.path_prepend]
-            lines.append(_export(shell, "PATH", ":".join(new)))
-            lines.append(_export(shell, "ENVMAN_PATH", ":".join(profile.path_prepend)))
+            lines.append(_export(shell, "PATH", sep.join(new)))
+            lines.append(_export(shell, "ENVMAN_PATH", sep.join(profile.path_prepend)))
         lines.append(_export(shell, "ENVMAN_VARS", ":".join(profile.env)))
         lines.append(_export(shell, "ENVMAN_ACTIVE", profile.name))
     return "\n".join(lines) + ("\n" if lines else "")
@@ -74,6 +92,18 @@ def activate_script(profile: Profile | None, environ: Mapping[str, str], shell: 
 
 def init_script(shell: str) -> str:
     """Wrapper so `envman use/off` affect the current shell."""
+    if shell == "powershell":
+        return (
+            "function envman {\n"
+            "  $exe = Get-Command envman -CommandType Application -ErrorAction Stop | Select-Object -First 1\n"
+            "  if ($args.Count -ge 1 -and @('use', 'off') -contains $args[0]) {\n"
+            "    $out = & $exe @args --shell powershell\n"
+            "    if ($LASTEXITCODE -eq 0 -and $out) { Invoke-Expression ($out -join \"`n\") }\n"
+            "  } else {\n"
+            "    & $exe @args\n"
+            "  }\n"
+            "}\n"
+        )
     if shell == "fish":
         return (
             "function envman\n"
