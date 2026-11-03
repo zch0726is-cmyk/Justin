@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
+import tempfile
 import tarfile
 import time
 import uuid
@@ -29,6 +31,19 @@ def trash_dir() -> Path:
 
 def _abs(p: str) -> Path:
     return Path(os.path.abspath(os.path.expanduser(p)))
+
+
+def _safe_id(value: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,120}", value):
+        raise ConfigError("invalid backup or trash identifier")
+    return value
+
+
+def _private_json(path: Path, obj: dict) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        json.dump(obj, out, indent=2)
+        out.write("\n")
 
 
 def _size(p: Path) -> int:
@@ -72,9 +87,12 @@ def list_dir(path: str, limit: int = 200) -> list[dict]:
 
 def read_text(path: str, max_bytes: int = 4096) -> str:
     p = _abs(path)
-    if is_secret(p):
+    # Resolve the target before applying the secret-file policy. In particular,
+    # an innocently named symlink must not expose a protected credential file.
+    real = p.resolve(strict=True)
+    if is_secret(p) or is_secret(real):
         raise ConfigError(f"refusing to read secret-looking file: {p}")
-    with p.open("rb") as f:
+    with real.open("rb") as f:
         data = f.read(max_bytes)
     if b"\0" in data:
         raise ConfigError("binary file")
@@ -131,15 +149,24 @@ def backup(paths: list[str], label: str = "") -> dict:
     missing = [str(p) for p in srcs if not p.exists()]
     if missing:
         raise ConfigError(f"not found: {', '.join(missing)}")
-    backups_dir().mkdir(parents=True, exist_ok=True)
-    bid = time.strftime("%Y%m%d-%H%M%S") + (f"-{label}" if label else "") + "-" + uuid.uuid4().hex[:4]
-    archive = backups_dir() / f"{bid}.tar.gz"
-    with tarfile.open(archive, "w:gz") as tar:
-        for s in srcs:
-            tar.add(s, arcname=str(s).lstrip("/\\").replace(":", ""))
-    meta = {"id": bid, "created": int(time.time()), "paths": [str(s) for s in srcs],
-            "size": archive.stat().st_size}
-    (backups_dir() / f"{bid}.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    store = backups_dir()
+    store.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name == "posix":
+        store.chmod(0o700)
+    safe_label = re.sub(r"[^A-Za-z0-9_-]", "-", label)[:40]
+    bid = time.strftime("%Y%m%d-%H%M%S") + (f"-{safe_label}" if safe_label else "") + "-" + uuid.uuid4().hex[:4]
+    archive = store / f"{bid}.tar.gz"
+    fd = os.open(archive, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as out, tarfile.open(fileobj=out, mode="w:gz") as tar:
+            for s in srcs:
+                tar.add(s, arcname=str(s).lstrip("/\\").replace(":", ""))
+        meta = {"id": bid, "created": int(time.time()), "paths": [str(s) for s in srcs],
+                "size": archive.stat().st_size}
+        _private_json(store / f"{bid}.json", meta)
+    except Exception:
+        archive.unlink(missing_ok=True)
+        raise
     return meta
 
 
@@ -150,15 +177,27 @@ def list_backups() -> list[dict]:
 
 def restore_backup(bid: str, dest: str | None = None) -> str:
     """Extract a backup into `dest` (default: a new folder, never overwrites originals)."""
+    bid = _safe_id(bid)
     archive = backups_dir() / f"{bid}.tar.gz"
-    if not archive.exists():
+    if not archive.is_file():
         raise ConfigError(f"no such backup: {bid}")
     target = _abs(dest) if dest else Path.home() / "envman-restore" / bid
-    if protected_reason(target):
-        raise ConfigError(f"refusing to restore into {target}: {protected_reason(target)}")
-    target.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(archive) as tar:
-        tar.extractall(target, filter="data")
+    why = protected_reason(target)
+    if why:
+        raise ConfigError(f"refusing to restore into {target}: {why}")
+    if target.exists() or target.is_symlink():
+        raise ConfigError(f"restore target already exists; refusing to overwrite: {target}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=".envman-restore-", dir=target.parent))
+    try:
+        with tarfile.open(archive) as tar:
+            tar.extractall(staging, filter="data")
+        if target.exists() or target.is_symlink():
+            raise ConfigError(f"restore target already exists: {target}")
+        staging.rename(target)
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging)
     return str(target)
 
 
@@ -175,11 +214,11 @@ def trash(paths: list[str]) -> list[dict]:
             raise ConfigError(f"refusing to delete {p}: {why}")
         tid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
         slot = trash_dir() / tid
-        slot.mkdir(parents=True)
+        slot.mkdir(parents=True, mode=0o700)
         size = _size(p)
         shutil.move(str(p), str(slot / p.name))
         meta = {"id": tid, "original": str(p), "deleted": int(time.time()), "size": size}
-        (slot / ".envman-trash.json").write_text(json.dumps(meta), encoding="utf-8")
+        _private_json(slot / ".envman-trash.json", meta)
         moved.append(meta)
     return moved
 
@@ -197,13 +236,13 @@ def list_trash() -> list[dict]:
 
 
 def restore_trash(tid: str) -> str:
-    slot = trash_dir() / tid
+    slot = trash_dir() / _safe_id(tid)
     m = slot / ".envman-trash.json"
     if not m.exists():
         raise ConfigError(f"no such trash item: {tid}")
     meta = json.loads(m.read_text(encoding="utf-8-sig"))
     orig = Path(meta["original"])
-    if orig.exists():
+    if orig.exists() or orig.is_symlink():
         raise ConfigError(f"{orig} exists again; move it away first")
     orig.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(slot / orig.name), str(orig))
@@ -212,6 +251,8 @@ def restore_trash(tid: str) -> str:
 
 
 def empty_trash(older_days: int = 30) -> dict:
+    if older_days < 0:
+        raise ConfigError("older_days must be nonnegative")
     cutoff = time.time() - older_days * 86400
     freed, n = 0, 0
     for meta in list_trash():

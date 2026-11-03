@@ -91,6 +91,7 @@ def protected_reason(path: str | Path, pol: dict | None = None) -> str | None:
     h_real = Path(os.path.realpath(h))
     if p in (h, h_real) or real in (h, h_real):
         return "home directory itself"
+    config_real = Path(os.path.realpath(home()))
     for cand in (p, real):
         if cand == Path(cand.anchor):
             return "filesystem root"
@@ -99,7 +100,7 @@ def protected_reason(path: str | Path, pol: dict | None = None) -> str | None:
         for root in plat.protected_roots() if not in_home else ():
             if _under(cand, Path(root)):
                 return f"system path {root}"
-        if _under(cand, home()):
+        if _under(cand, home()) or _under(cand, config_real):
             return "envman's own data (backups, trash, policy)"
         for rel in plat.home_protected:
             if _under(cand, h / rel) or _under(cand, h_real / rel):
@@ -112,7 +113,16 @@ def protected_reason(path: str | Path, pol: dict | None = None) -> str | None:
 
 def is_secret(path: str | Path) -> bool:
     p = _norm(path)
-    return looks_secret(p) or any(_under(p, Path.home() / rel) for rel in platforms.current().home_protected)
+    real = Path(os.path.realpath(p))
+    h = Path.home()
+    return any(
+        looks_secret(candidate) or any(
+            _under(candidate, home_root / rel)
+            for home_root in (h, Path(os.path.realpath(h)))
+            for rel in platforms.current().home_protected
+        )
+        for candidate in (p, real)
+    )
 
 
 # ---- audit log -------------------------------------------------------------
@@ -121,12 +131,30 @@ def audit_path() -> Path:
     return home() / "audit.log"
 
 
+def _redact(value):
+    if isinstance(value, dict):
+        return {k: ("[REDACTED]" if any(s in k.lower() for s in
+                ("password", "passwd", "secret", "token", "api_key", "authorization"))
+                else _redact(v)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact(v) for v in value]
+    return value
+
+
 def audit(action: str, args: dict, decision: str, ok: bool | None = None, source: str = "cli") -> None:
-    rec = {"ts": int(time.time()), "source": source, "action": action, "args": args,
+    safe_args = _redact(args)
+    if action == "run_command" and "argv" in safe_args:
+        argv = safe_args["argv"]
+        safe_args["argv"] = argv[:1] + (["[arguments omitted]"] if len(argv) > 1 else [])
+    rec = {"ts": int(time.time()), "source": source, "action": action, "args": safe_args,
            "decision": decision, "ok": ok}
-    audit_path().parent.mkdir(parents=True, exist_ok=True)
-    with audit_path().open("a", encoding="utf-8") as f:
+    path = audit_path()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as f:
         f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+    if os.name == "posix":
+        path.chmod(0o600)
 
 
 def read_audit(n: int = 20) -> list[dict]:
