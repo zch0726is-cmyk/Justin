@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import tempfile
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -10,6 +12,23 @@ from pathlib import Path
 
 class ConfigError(Exception):
     pass
+
+
+_PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
+_ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
+
+def validate_profile_name(name: str) -> str:
+    if not isinstance(name, str) or name in (".", "..") or not _PROFILE_NAME.fullmatch(name):
+        raise ConfigError("profile name must contain only letters, digits, dot, underscore or hyphen")
+    return name
+
+
+def validate_env_key(key: str) -> str:
+    if (not isinstance(key, str) or not _ENV_KEY.fullmatch(key)
+            or key.upper() == "PATH" or key.upper().startswith("ENVMAN_")):
+        raise ConfigError(f"invalid or reserved profile environment variable: {key!r}")
+    return key
 
 
 def home() -> Path:
@@ -55,6 +74,7 @@ def list_profiles() -> list[str]:
 
 def load_profile(name: str, _seen: tuple[str, ...] = ()) -> Profile:
     """Load a profile, resolving `extends` (child overrides parent)."""
+    validate_profile_name(name)
     if name in _seen:
         raise ConfigError("profile inheritance cycle: " + " -> ".join((*_seen, name)))
     data = _read_toml(profiles_dir() / f"{name}.toml")
@@ -62,7 +82,8 @@ def load_profile(name: str, _seen: tuple[str, ...] = ()) -> Profile:
     prof = load_profile(parent, (*_seen, name)) if parent else Profile(name=name)
     prof.name = name
     prof.description = data.get("description", prof.description)
-    prof.env.update({k: expand(str(v)) for k, v in data.get("env", {}).items()})
+    for k, v in data.get("env", {}).items():
+        prof.env[validate_env_key(k)] = expand(str(v))
     for p in data.get("path", {}).get("prepend", []):
         p = expand(p)
         if p in prof.path_prepend:
@@ -91,8 +112,23 @@ def load_state() -> dict:
         return json.loads(state_path().read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return {"installed": {}}
+    except json.JSONDecodeError as e:
+        raise ConfigError(f"invalid state.json: {e}") from None
 
 
 def save_state(state: dict) -> None:
-    state_path().parent.mkdir(parents=True, exist_ok=True)
-    state_path().write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path = state_path()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, name = tempfile.mkstemp(prefix=".state-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=2, sort_keys=True)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(name, path)
+        if os.name == "posix":
+            path.chmod(0o600)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)

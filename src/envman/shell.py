@@ -59,12 +59,25 @@ def deactivate_lines(environ: Mapping[str, str], shell: str) -> tuple[list[str],
             lines.append(_unset(shell, k))
             env.pop(k, None)
         env.pop(f"ENVMAN_ORIG_{k}", None)
-    sep = path_sep(shell)
-    added = _split(env.get("ENVMAN_PATH"), sep)
-    if added:
-        path = [p for p in _split(env.get("PATH"), sep) if p not in added]
-        env["PATH"] = sep.join(path)
-        lines.append(_export(shell, "PATH", env["PATH"]))
+    if "ENVMAN_ORIG_PATH" in env:
+        if env.get("ENVMAN_PATH_WAS_SET") == "0":
+            lines.append(_unset(shell, "PATH"))
+            env.pop("PATH", None)
+        else:
+            env["PATH"] = env["ENVMAN_ORIG_PATH"]
+            lines.append(_export(shell, "PATH", env["PATH"]))
+        lines.append(_unset(shell, "ENVMAN_ORIG_PATH"))
+        lines.append(_unset(shell, "ENVMAN_PATH_WAS_SET"))
+        env.pop("ENVMAN_ORIG_PATH", None)
+        env.pop("ENVMAN_PATH_WAS_SET", None)
+    else:
+        # Upgrade compatibility for shells activated by older envman versions.
+        sep = path_sep(shell)
+        added = _split(env.get("ENVMAN_PATH"), sep)
+        if added:
+            path = [p for p in _split(env.get("PATH"), sep) if p not in added]
+            env["PATH"] = sep.join(path)
+            lines.append(_export(shell, "PATH", env["PATH"]))
     for k in ("ENVMAN_ACTIVE", "ENVMAN_VARS", "ENVMAN_PATH"):
         lines.append(_unset(shell, k))
         env.pop(k, None)
@@ -81,6 +94,8 @@ def activate_script(profile: Profile | None, environ: Mapping[str, str], shell: 
             lines.append(_export(shell, k, v))
         if profile.path_prepend:
             sep = path_sep(shell)
+            lines.append(_export(shell, "ENVMAN_ORIG_PATH", env.get("PATH", "")))
+            lines.append(_export(shell, "ENVMAN_PATH_WAS_SET", "1" if "PATH" in env else "0"))
             cur = _split(env.get("PATH"), sep)
             new = profile.path_prepend + [p for p in cur if p not in profile.path_prepend]
             lines.append(_export(shell, "PATH", sep.join(new)))

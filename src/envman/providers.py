@@ -332,6 +332,10 @@ class Script(Provider):
         return self.spec[key]
 
     def _fmt(self, cmd: str, version: str = "") -> str:
+        # The template is user-owned shell code; a CLI-supplied version is not.
+        # Never interpolate shell metacharacters from the version argument.
+        if version and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+@:-]*", version):
+            raise ProviderError(f"unsafe script-provider version: {version!r}")
         return cmd.replace("{version}", version or "latest")
 
     def install(self, version=""):
