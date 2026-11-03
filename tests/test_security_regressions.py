@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from envman import apps, config, files, policy, shell
+from envman import aitools, apps, config, files, policy, shell
 from envman.ai.actions import _public_profile, _set_ai_perm
 from envman.platforms.windows import Windows
 from envman.providers import ProviderError, Result, Runner, Script
@@ -177,6 +177,19 @@ class FileSafetyTests(Sandbox):
             files.restore_trash("../../other")
         with self.assertRaises(config.ConfigError):
             files.empty_trash(-1)
+
+    def test_ai_tool_configs_and_policy_are_private(self):
+        cpath = self.user_home / ".claude" / "settings.json"
+        codex = self.user_home / ".codex" / "config.toml"
+        with mock.patch.dict(aitools.KNOWN["claude-code"], {"configs": [cpath]}):
+            aitools.claude_rule("deny", "Bash(rm *)")
+        with mock.patch.dict(aitools.KNOWN["codex"], {"configs": [codex]}):
+            aitools.codex_set("sandbox_mode", "read-only")
+        policy.set_rule("read", "allow")
+        for path in (cpath, codex, policy.policy_path()):
+            self.assertTrue(path.exists())
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
     def test_audit_redacts_sensitive_fields_and_command_args(self):
         policy.audit("run_command", {

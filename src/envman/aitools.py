@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -66,6 +67,22 @@ def show(tool: str) -> dict:
     raise ConfigError(f"unknown AI tool {tool!r} (known: {', '.join(KNOWN)})")
 
 
+def _write_private(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp = tempfile.mkstemp(prefix=".envman-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, path)
+        if os.name == "posix":
+            path.chmod(0o600)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
 # ---- Claude Code -----------------------------------------------------------------
 
 def _claude_path() -> Path:
@@ -82,10 +99,9 @@ def _claude_load() -> dict:
 
 def _claude_save(cfg: dict) -> None:
     p = _claude_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
     if p.exists():
-        p.with_suffix(".json.envman-bak").write_text(p.read_text(encoding="utf-8-sig"))
-    p.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        _write_private(p.with_suffix(".json.envman-bak"), p.read_text(encoding="utf-8-sig"))
+    _write_private(p, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
 
 
 def claude_rule(kind: str, rule: str, remove: bool = False) -> list[str]:
@@ -132,5 +148,4 @@ def codex_set(key: str, value: str) -> None:
     else:
         text = line + "\n" + text  # top-level keys must precede tables
     tomllib.loads(text)  # refuse to write something Codex could not parse
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text, encoding="utf-8")
+    _write_private(p, text)

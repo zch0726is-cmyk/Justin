@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -49,8 +50,20 @@ def save_policy(pol: dict) -> None:
     lines += [f"{k} = {_toml_str(v)}" for k, v in pol["levels"].items()]
     lines += ["", "[actions]"]
     lines += [f"{k} = {_toml_str(v)}" for k, v in sorted(pol["actions"].items())]
-    policy_path().parent.mkdir(parents=True, exist_ok=True)
-    policy_path().write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path = policy_path()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp = tempfile.mkstemp(prefix=".policy-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write("\n".join(lines) + "\n")
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, path)
+        if os.name == "posix":
+            path.chmod(0o600)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def set_rule(target: str, decision: str) -> None:

@@ -218,21 +218,28 @@ def trash(paths: list[str]) -> list[dict]:
             raise ConfigError("trash paths must be distinct and must not overlap")
     moved = []
     slot = None
+    pending = None
     try:
         for p in srcs:
             tid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
             slot = trash_dir() / tid
             slot.mkdir(parents=True, mode=0o700)
             size = _size(p)
+            pending = p
             shutil.move(str(p), str(slot / p.name))
             meta = {"id": tid, "original": str(p), "deleted": int(time.time()), "size": size}
             _private_json(slot / ".envman-trash.json", meta)
             moved.append(meta)
+            pending = None
             slot = None
     except Exception:
         # Best-effort rollback for failures during a multi-file operation.
         if slot is not None and slot.exists():
-            shutil.rmtree(slot, ignore_errors=True) if not any(slot.iterdir()) else None
+            if pending is not None:
+                source = slot / pending.name
+                if (source.exists() or source.is_symlink()) and not (pending.exists() or pending.is_symlink()):
+                    shutil.move(str(source), str(pending))
+            shutil.rmtree(slot, ignore_errors=True)
         for entry in reversed(moved):
             previous = trash_dir() / entry["id"]
             original = Path(entry["original"])
