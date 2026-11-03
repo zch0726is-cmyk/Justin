@@ -62,6 +62,31 @@ jobs:
               echo "'"$sh"' ok"'
           done
 
+  shell-fish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -e .
+      - run: sudo apt-get update && sudo apt-get install -y fish
+      - name: use / off in real fish
+        shell: bash
+        run: |
+          export ENVMAN_HOME="$RUNNER_TEMP/envman-fish"
+          mkdir -p "$ENVMAN_HOME/profiles"
+          printf '[env]\nDEMO_VAR = "hi"\n[path]\nprepend = ["/opt/demo/bin"]\n' > "$ENVMAN_HOME/profiles/demo.toml"
+          fish -c '
+            envman init fish | source
+            envman use demo
+            test "$DEMO_VAR" = hi; or exit 1
+            contains -- /opt/demo/bin $PATH; or exit 1
+            envman off
+            set -q DEMO_VAR; and exit 1
+            contains -- /opt/demo/bin $PATH; and exit 1
+          '
+
   shell-windows:
     runs-on: windows-latest
     strategy:

@@ -155,8 +155,9 @@ AI 不能直接执行任意命令，只能调用 envman 提供的约 35 个**动
 安全设计：
 
 - **权限策略** `policy.toml`：按等级或单个动作设为 allow / ask / deny（`envman perm list / set / protect / reset`）。AI 无法修改策略；被拒绝后被要求不得绕过。
+- **自动批准限制**：`envman ai --yes` 仅自动批准 `write` 类动作；`system` 类动作仍须交互确认（策略明确设置为 `allow` 的除外）。
 - **受保护路径**：系统目录（/etc、/usr…）、家目录本身、`~/.ssh`、`~/.gnupg`、envman 自身数据，以及你添加的路径，任何情况下不会被删除或改权限；疑似密钥文件（`.env`、`*.pem`、`id_rsa`…）AI 不可读取。
-- **可撤销**：删除 = 移入 envman 回收站（`envman file untrash <id>` 恢复）；备份恢复到新目录，不覆盖原文件。
+- **可撤销**：删除 = 移入 envman 回收站（`envman file untrash <id>` 恢复）；备份只允许恢复到不存在的新目录（有目标目录时会拒绝覆盖）；PATH 退出后恢复激活前的快照。
 - **审计日志**：AI 与命令行的每次操作都记录在 `audit.log`（`envman audit`）。
 - AI 不会替你打开 Claude Code 的 `bypassPermissions` 或 Codex 的 `never` / `danger-full-access`，只能由你手动设置。
 - 默认模型 `claude-opus-5-5`，并开启服务端 fallback（安全拒答时自动换备用模型），可在 `ai.toml` 关闭；见 `examples/ai.toml`。
