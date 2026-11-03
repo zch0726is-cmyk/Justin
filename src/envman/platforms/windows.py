@@ -349,11 +349,38 @@ class Windows(Platform):
         """Windows has no Unix modes; 600/700/400/'owner' mean 'only my account can access it'."""
         if mode not in ("600", "700", "400", "owner"):
             raise ValueError("on Windows only owner-only access is supported (mode 600, 700, 400 or 'owner')")
-        user = os.environ.get("USERNAME") or os.getlogin()
-        r = self.r.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:F"])
+        # Granting USER:F with icacls does not remove other explicit ACEs.
+        # Construct and verify a new protected DACL instead of claiming that
+        # /grant:r made the file private.
+        literal = "'" + str(path).replace("'", "''") + "'"
+        script = (
+            "$ErrorActionPreference = 'Stop'; "
+            f"$p = {literal}; "
+            "$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User; "
+            "$acl = Get-Acl -LiteralPath $p -ErrorAction Stop; "
+            "$acl.SetAccessRuleProtection($true, $false); "
+            "foreach ($entry in @($acl.Access)) { $acl.PurgeAccessRules($entry.IdentityReference) }; "
+            "$flags = if (Test-Path -LiteralPath $p -PathType Container) { "
+            "[System.Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit' "
+            "} else { [System.Security.AccessControl.InheritanceFlags]::None }; "
+            "$rule = [System.Security.AccessControl.FileSystemAccessRule]::new("
+            "$sid, [System.Security.AccessControl.FileSystemRights]::FullControl, "
+            "$flags, [System.Security.AccessControl.PropagationFlags]::None, "
+            "[System.Security.AccessControl.AccessControlType]::Allow); "
+            "$acl.AddAccessRule($rule); "
+            "Set-Acl -LiteralPath $p -AclObject $acl -ErrorAction Stop; "
+            "$actual = Get-Acl -LiteralPath $p -ErrorAction Stop; "
+            "$aces = @($actual.Access); "
+            "if ($aces.Count -ne 1 -or "
+            "$aces[0].IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value "
+            "-ne $sid.Value -or "
+            "$aces[0].AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) "
+            "{ throw 'Owner-only ACL verification failed' }"
+        )
+        r = self.r.run(_ps(script))
         if r.code != 0:
-            raise OSError(f"icacls failed for {path}")
-        return f"owner-only ({user})"
+            raise OSError(f"owner-only ACL change or verification failed for {path}")
+        return "owner-only (verified ACL)"
 
     def loose_permissions(self, root: Path, limit: int = 50) -> list[dict]:
         """Secret-looking files that groups like Everyone/Users can read."""

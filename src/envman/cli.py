@@ -70,6 +70,7 @@ def cmd_profile(a) -> int:
         for k, v in p.tools.items():
             print(f"  tool  {k} {v or 'any'}")
     elif a.action == "new":
+        config.validate_profile_name(a.name)
         f = config.profiles_dir() / f"{a.name}.toml"
         if f.exists():
             print(f"{f} already exists", file=sys.stderr)
@@ -132,7 +133,9 @@ def _done(action: str, args: dict, ok) -> int:
 def cmd_ai(a) -> int:
     from .ai.agent import Agent, tty_confirm
 
-    confirm = (lambda *_: True) if a.yes else tty_confirm
+    # --yes may streamline ordinary writes; system-level changes still need
+    # an explicit terminal confirmation unless the policy says allow.
+    confirm = (lambda name, risk, args: risk == "write" or tty_confirm(name, risk, args)) if a.yes else tty_confirm
     agent = Agent(runner=Runner(a.dry_run), confirm=confirm)
     if a.prompt:
         print(agent.ask(" ".join(a.prompt)))
@@ -358,7 +361,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("ai", help="ask the AI assistant (interactive if no prompt)")
     s.add_argument("prompt", nargs="*")
-    s.add_argument("-y", "--yes", action="store_true", help="auto-approve actions the policy marks 'ask' (deny still denies)")
+    s.add_argument("-y", "--yes", action="store_true", help="auto-approve write actions only; system actions still prompt")
     s.set_defaults(fn=cmd_ai)
 
     s = sub.add_parser("perm", help="AI permission policy: list | set TARGET DECISION | protect PATH | reset")

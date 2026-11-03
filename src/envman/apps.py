@@ -32,8 +32,9 @@ def install(name: str, source: str, runner: Runner, version: str = "") -> bool:
 
 
 def remove(name: str, source: str, runner: Runner) -> bool:
-    if source not in PROVIDERS or source == "script":
-        raise ProviderError(f"cannot remove via {source!r}")
+    plat = platforms.current(runner)
+    if source not in plat.install_sources or source == "script":
+        raise ProviderError(f"cannot remove via {source!r} on {plat.name}")
     return get_provider({"provider": source, "package": name}, runner).remove()
 
 

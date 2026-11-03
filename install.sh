@@ -62,9 +62,12 @@ case ":$PATH:" in *":$BIN:"*) ;; *) echo "Note: add $BIN to your PATH." ;; esac
 if [ "$WITH_HOOK" = 1 ]; then
   SH=$(basename "${SHELL:-sh}")
   case "$SH" in
-    zsh) RC="$HOME/.zshrc"; LINE='eval "$(envman init zsh)"' ;;
-    bash) RC="$HOME/.bashrc"; [ "$(uname)" = "Darwin" ] && RC="$HOME/.bash_profile"; LINE='eval "$(envman init bash)"' ;;
-    fish) RC="$HOME/.config/fish/config.fish"; LINE='envman init fish | source' ;;
+    zsh) RC="$HOME/.zshrc"; LINE='case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH";; esac
+eval "$(envman init zsh)"' ;;
+    bash) RC="$HOME/.bashrc"; [ "$(uname)" = "Darwin" ] && RC="$HOME/.bash_profile"; LINE='case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH";; esac
+eval "$(envman init bash)"' ;;
+    fish) RC="$HOME/.config/fish/config.fish"; LINE='contains -- "$HOME/.local/bin" $PATH; or set -gx PATH "$HOME/.local/bin" $PATH
+envman init fish | source' ;;
     *) RC="" ;;
   esac
   if [ -n "$RC" ]; then

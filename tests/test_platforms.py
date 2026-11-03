@@ -131,7 +131,9 @@ class WindowsTests(unittest.TestCase):
     def test_set_mode_and_tasks(self):
         with mock.patch.dict(os.environ, {"USERNAME": "me"}):
             self.w.set_mode(Path("C:/x/token.txt"), "600")
-        self.assertEqual(self.r.ran[-1][2:], ["/inheritance:r", "/grant:r", "me:F"])
+        self.assertEqual(self.r.ran[-1][:3], ["powershell", "-NoProfile", "-NonInteractive"])
+        self.assertIn("SetAccessRuleProtection($true, $false)", self.r.ran[-1][-1])
+        self.assertIn("Owner-only ACL verification failed", self.r.ran[-1][-1])
         with self.assertRaises(ValueError):
             self.w.set_mode(Path("x"), "755")
         self.assertTrue({"temp-clean", "flush-dns", "component-cleanup", "optimize-drives"} <= set(self.w.tasks()))

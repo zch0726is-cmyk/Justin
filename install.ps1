@@ -51,8 +51,10 @@ $bin = Join-Path $root "bin"
 Write-Host "Using $($py -join ' ')"
 $pyExe = $py[0]; $pyArgs = @($py | Select-Object -Skip 1)
 & $pyExe @pyArgs -m venv $venv
+if ($LASTEXITCODE -ne 0) { throw "Python virtual environment creation failed" }
 $vpy = Join-Path $venv "Scripts\python.exe"
 & $vpy -m pip install --quiet --upgrade pip
+if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed" }
 if ($Source -like "git+*") { $pkg = if ($NoAI) { "envman @ $Source" } else { "envman[ai] @ $Source" } }
 else { $pkg = if ($NoAI) { $Source } else { "$Source[ai]" } }
 & $vpy -m pip install --quiet --upgrade $pkg
