@@ -150,6 +150,26 @@ class FileSafetyTests(Sandbox):
         with self.assertRaises(config.ConfigError):
             files.read_text(str(alias))
 
+    def test_trash_preflight_prevents_partial_moves(self):
+        good = self.user_home / "good"
+        good.write_text("keep")
+        protected = self.user_home / ".ssh" / "id_rsa"
+        protected.parent.mkdir()
+        protected.write_text("secret")
+        with self.assertRaises(config.ConfigError):
+            files.trash([str(good), str(protected)])
+        self.assertTrue(good.exists())
+        self.assertEqual(files.list_trash(), [])
+
+    def test_trash_rejects_overlapping_paths(self):
+        parent = self.user_home / "parent"
+        parent.mkdir()
+        child = parent / "child"
+        child.write_text("keep")
+        with self.assertRaises(config.ConfigError):
+            files.trash([str(parent), str(child)])
+        self.assertTrue(child.exists())
+
     def test_bad_backup_and_trash_ids_are_rejected(self):
         with self.assertRaises(config.ConfigError):
             files.restore_backup("../etc/passwd")

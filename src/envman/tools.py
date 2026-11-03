@@ -24,7 +24,8 @@ def _record(name: str, p: Provider, version: str | None) -> None:
 def install(name: str, version: str, runner: Runner) -> bool:
     p = _provider(name, runner)
     cur = p.installed_version()
-    if cur and (not version or version == "latest" or cur.startswith(version)):
+    if cur and (not version or version == "latest" or cur == version
+                or cur.startswith(version + ".") or cur.startswith(version + "-")):
         print(f"{name}: already installed ({cur})")
         if not runner.dry_run:
             _record(name, p, cur)

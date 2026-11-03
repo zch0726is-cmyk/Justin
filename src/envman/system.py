@@ -75,10 +75,10 @@ def run_task(name: str, runner: Runner) -> bool:
             return True
         print(t.func())
         return True
-    ok = True
     for step in t.steps:
-        ok &= runner.run(plat.elevate(step) if t.admin else step).code == 0
-    return ok
+        if runner.run(plat.elevate(step) if t.admin else step).code != 0:
+            return False
+    return True
 
 
 def analyze(runner: Runner) -> list[dict]:

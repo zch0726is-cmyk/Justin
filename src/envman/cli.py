@@ -38,10 +38,11 @@ def cmd_init(a) -> int:
 
 def cmd_use(a) -> int:
     prof = config.load_profile(a.profile)
+    if a.sync and not tools.sync(prof, Runner(a.dry_run)):
+        print(f"envman: tool synchronization failed; '{prof.name}' was not activated", file=sys.stderr)
+        return 1
     print(shell.activate_script(prof, os.environ, a.shell), end="")
     print(f"envman: switched to '{prof.name}'", file=sys.stderr)
-    if a.sync and not tools.sync(prof, Runner(a.dry_run)):
-        return 1
     return 0
 
 
@@ -207,7 +208,9 @@ def cmd_file(a) -> int:
     if act == "untrash":
         return _done("restore_trash", {"id": p[0]}, _show(files.restore_trash(p[0])))
     if act == "empty-trash":
-        return _done("empty_trash", {"older_days": a.days}, _show(files.empty_trash(a.days)))
+        result = files.empty_trash(a.days)
+        _show(result)
+        return _done("empty_trash", {"older_days": a.days}, not result["failed"])
     if act == "junk":
         rows = files.find_junk(scan_dir=p[0] if p else None)
         for r in rows:

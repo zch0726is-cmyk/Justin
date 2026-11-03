@@ -204,22 +204,43 @@ def restore_backup(bid: str, dest: str | None = None) -> str:
 # ---- trash (recoverable delete) ----------------------------------------------
 
 def trash(paths: list[str]) -> list[dict]:
-    moved = []
-    for raw in paths:
-        p = _abs(raw)
+    # Validate the entire batch before moving anything. A mixed safe/protected
+    # request must not leave the first safe file unexpectedly in the trash.
+    srcs = [_abs(raw) for raw in paths]
+    for i, p in enumerate(srcs):
         if not p.exists() and not p.is_symlink():
             raise ConfigError(f"not found: {p}")
         why = protected_reason(p)
         if why:
             raise ConfigError(f"refusing to delete {p}: {why}")
-        tid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
-        slot = trash_dir() / tid
-        slot.mkdir(parents=True, mode=0o700)
-        size = _size(p)
-        shutil.move(str(p), str(slot / p.name))
-        meta = {"id": tid, "original": str(p), "deleted": int(time.time()), "size": size}
-        _private_json(slot / ".envman-trash.json", meta)
-        moved.append(meta)
+        if any(p == other or p in other.parents or other in p.parents
+               for j, other in enumerate(srcs) if i != j):
+            raise ConfigError("trash paths must be distinct and must not overlap")
+    moved = []
+    slot = None
+    try:
+        for p in srcs:
+            tid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
+            slot = trash_dir() / tid
+            slot.mkdir(parents=True, mode=0o700)
+            size = _size(p)
+            shutil.move(str(p), str(slot / p.name))
+            meta = {"id": tid, "original": str(p), "deleted": int(time.time()), "size": size}
+            _private_json(slot / ".envman-trash.json", meta)
+            moved.append(meta)
+            slot = None
+    except Exception:
+        # Best-effort rollback for failures during a multi-file operation.
+        if slot is not None and slot.exists():
+            shutil.rmtree(slot, ignore_errors=True) if not any(slot.iterdir()) else None
+        for entry in reversed(moved):
+            previous = trash_dir() / entry["id"]
+            original = Path(entry["original"])
+            source = previous / original.name
+            if (source.exists() or source.is_symlink()) and not (original.exists() or original.is_symlink()):
+                shutil.move(str(source), str(original))
+                shutil.rmtree(previous)
+        raise
     return moved
 
 
@@ -254,13 +275,17 @@ def empty_trash(older_days: int = 30) -> dict:
     if older_days < 0:
         raise ConfigError("older_days must be nonnegative")
     cutoff = time.time() - older_days * 86400
-    freed, n = 0, 0
+    freed, n, failed = 0, 0, []
     for meta in list_trash():
         if meta["deleted"] <= cutoff:
-            shutil.rmtree(trash_dir() / meta["id"], ignore_errors=True)
+            try:
+                shutil.rmtree(trash_dir() / _safe_id(meta["id"]))
+            except OSError as e:
+                failed.append({"id": meta["id"], "error": str(e)})
+                continue
             freed += meta.get("size", 0)
             n += 1
-    return {"removed": n, "freed": human(freed)}
+    return {"removed": n, "freed": human(freed), "failed": failed}
 
 
 # ---- permissions on files ----------------------------------------------------------
