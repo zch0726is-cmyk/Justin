@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from envman import apps, config, files, policy, shell
+from envman.ai.actions import _public_profile, _set_ai_perm
 from envman.platforms.windows import Windows
 from envman.providers import ProviderError, Result, Runner, Script
 
@@ -84,6 +85,19 @@ class ProfileSafetyTests(Sandbox):
                     f'[env]\n"{key}"="value"\n', encoding="utf-8")
                 with self.assertRaises(config.ConfigError):
                     config.load_profile(f"p{idx}")
+
+    def test_ai_profile_view_redacts_key_values(self):
+        directory = config.profiles_dir()
+        directory.mkdir(parents=True)
+        (directory / "work.toml").write_text(
+            '[env]\nANTHROPIC_API_KEY="secret-key"\nCOLOR="blue"\n', encoding="utf-8")
+        visible = _public_profile("work")
+        self.assertEqual(visible["env"]["ANTHROPIC_API_KEY"], "[REDACTED]")
+        self.assertEqual(visible["env"]["COLOR"], "blue")
+
+    def test_ai_cannot_grant_wildcard_permissions(self):
+        with self.assertRaises(ValueError):
+            _set_ai_perm({"tool": "claude-code", "kind": "allow", "rule": "Bash(*)"})
 
     def test_state_is_private_and_recovers_from_invalid_json(self):
         config.save_state({"installed": {"x": {"version": "1"}}})

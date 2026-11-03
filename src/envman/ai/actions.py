@@ -5,6 +5,7 @@ Actions only wrap envman's own functions; there is no free-form shell except
 """
 from __future__ import annotations
 
+import re
 import subprocess
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -51,6 +52,20 @@ def _run_command(a: dict, r: Runner) -> dict:
     return {"code": p.returncode, "stdout": p.stdout[-8000:], "stderr": p.stderr[-4000:]}
 
 
+def _public_profile(name: str) -> dict:
+    prof = config.load_profile(name)
+    # Profiles often contain API keys. A read-only AI tool must not forward
+    # those credentials to the model just because profile inspection is allowed.
+    details = vars(prof).copy()
+    details["env"] = {
+        key: ("[REDACTED]" if any(word in key.upper() for word in
+              ("KEY", "TOKEN", "PASSWORD", "PASSWD", "CREDENTIAL", "SECRET", "AUTH"))
+              else value)
+        for key, value in prof.env.items()
+    }
+    return details
+
+
 # ---- read ------------------------------------------------------------------------
 action("system_info", "read", "OS, CPU, memory, disk, available package managers.")(lambda a, r: system.info())
 action("top_processes", "read", "Processes using the most memory.", {"n": I})(
@@ -77,7 +92,7 @@ action("list_backups", "read", "Backups made by envman.")(lambda a, r: files.lis
 action("list_trash", "read", "Items in envman's recoverable trash.")(lambda a, r: files.list_trash())
 action("list_profiles", "read", "Environment profiles.")(lambda a, r: config.list_profiles())
 action("show_profile", "read", "Resolved profile (env, PATH, tools).", {"name": S}, ["name"])(
-    lambda a, r: config.load_profile(a["name"]).__dict__)
+    lambda a, r: _public_profile(a["name"]))
 action("tool_status", "read", "Registered dev tools, installed and latest versions.")(
     lambda a, r: tools.status(r, with_latest=True))
 action("list_apps", "read", "Installed software, optional name filter. Sources: Linux apt/brew/flatpak/snap; "
@@ -144,6 +159,9 @@ action("run_command", "system", "Run an arbitrary command (argv list, no shell).
 
 def _set_ai_perm(a: dict):
     if a["tool"] == "claude-code":
+        if a["kind"] == "allow" and re.fullmatch(
+                r"(?:Bash|Read|Write|Edit|MultiEdit|NotebookEdit)(?:\(\*\))?", a["rule"]):
+            raise ValueError("AI cannot grant unrestricted tool access; configure broad allow rules manually")
         if a["kind"] == "mode":
             if a["rule"] == "bypassPermissions":
                 raise ValueError("refusing to enable bypassPermissions from the AI; do it manually")
