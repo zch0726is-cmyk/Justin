@@ -97,16 +97,17 @@ jobs:
         shell: bash
         run: |
           export ENVMAN_HOME="$RUNNER_TEMP/envman-fish"
-          mkdir -p "$ENVMAN_HOME/profiles"
-          printf '[env]\nDEMO_VAR = "hi"\n[path]\nprepend = ["/opt/demo/bin"]\n' > "$ENVMAN_HOME/profiles/demo.toml"
+          export DEMO_BIN="$RUNNER_TEMP/envman-demo/bin"
+          mkdir -p "$ENVMAN_HOME/profiles" "$DEMO_BIN"
+          printf '[env]\nDEMO_VAR = "hi"\n[path]\nprepend = ["%s"]\n' "$DEMO_BIN" > "$ENVMAN_HOME/profiles/demo.toml"
           fish -c '
-            envman init fish | source
-            envman use demo
+            envman init fish | source; or exit 1
+            envman use demo; or exit 1
             test "$DEMO_VAR" = hi; or exit 1
-            contains -- /opt/demo/bin $PATH; or exit 1
-            envman off
-            set -q DEMO_VAR; and exit 1
-            contains -- /opt/demo/bin $PATH; and exit 1
+            contains -- "$DEMO_BIN" $PATH; or exit 1
+            envman off; or exit 1
+            not set -q DEMO_VAR; or exit 1
+            not contains -- "$DEMO_BIN" $PATH; or exit 1
           '
 
   shell-windows:
