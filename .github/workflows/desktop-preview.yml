@@ -1,0 +1,68 @@
+name: desktop-preview
+on:
+  push:
+    branches: [desktop-client-preview]
+    paths:
+      - 'src/envman/desktop.py'
+      - 'tests/test_desktop.py'
+      - 'packaging/desktop/**'
+      - '.github/workflows/desktop-preview.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pyinstaller==6.16.0 .
+      - run: python -m unittest discover -s tests -p test_desktop.py -v
+      - name: Windows x64 package and installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -c "import platform; assert platform.machine() == 'AMD64'"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pyinstaller --noconfirm --clean --windowed --onedir --name EnvmanDesktop packaging/desktop/entry.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $envman = Start-Process -FilePath "dist\EnvmanDesktop\EnvmanDesktop.exe" -ArgumentList "--self-test-ui" -PassThru -Wait
+          if ($envman.ExitCode -ne 0) { exit $envman.ExitCode }
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          & $iscc packaging\desktop\windows.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $pkg = Start-Process "artifacts\envman-desktop-windows-x64-setup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($pkg.ExitCode -ne 0) { exit $pkg.ExitCode }
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\envman Desktop\EnvmanDesktop.exe'
+          $app = Start-Process $installed -ArgumentList "--self-test-ui" -Wait -PassThru
+          if ($app.ExitCode -ne 0) { exit $app.ExitCode }
+      - name: macOS Apple silicon DMG and app verification
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          python -c 'import platform; assert platform.machine() == "arm64"'
+          pyinstaller --noconfirm --clean --windowed --onedir --name EnvmanDesktop --target-architecture arm64 --osx-bundle-identifier dev.envman.desktop packaging/desktop/entry.py
+          file dist/EnvmanDesktop.app/Contents/MacOS/EnvmanDesktop | grep -F arm64
+          codesign --verify --deep --strict dist/EnvmanDesktop.app
+          dist/EnvmanDesktop.app/Contents/MacOS/EnvmanDesktop --self-test-ui
+          mkdir -p artifacts stage
+          ditto dist/EnvmanDesktop.app stage/EnvmanDesktop.app
+          ln -s /Applications stage/Applications
+          hdiutil create -volname 'envman Desktop Preview' -srcfolder stage -ov -format UDZO artifacts/envman-desktop-macos-arm64.dmg
+          hdiutil verify artifacts/envman-desktop-macos-arm64.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: envman-desktop-${{ matrix.os }}
+          path: artifacts/*
+          if-no-files-found: error
