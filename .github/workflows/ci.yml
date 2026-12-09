@@ -1,0 +1,173 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[ai]"
+      - run: python -m unittest discover -s tests -v
+      - name: CLI smoke test
+        shell: bash
+        run: |
+          envman doctor
+          envman sys info
+          envman sys analyze
+          envman sys services | head -20
+          envman app list zzz-no-such-app
+          envman aitools scan
+          envman -n sys optimize pip-cache-purge
+
+  shell-posix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -e .
+      - if: runner.os == 'Linux'
+        run: command -v zsh || (sudo apt-get update && sudo apt-get install -y zsh)
+      - name: use / off in bash and zsh
+        run: |
+          export ENVMAN_HOME="$RUNNER_TEMP/envman"
+          mkdir -p "$ENVMAN_HOME/profiles"
+          printf '[env]\nDEMO_VAR = "hi"\n[path]\nprepend = ["/opt/demo/bin"]\n' > "$ENVMAN_HOME/profiles/demo.toml"
+          for sh in bash zsh; do
+            $sh -c '
+              set -e
+              eval "$(envman init '"$sh"')"
+              envman use demo
+              test "$DEMO_VAR" = hi
+              case ":$PATH:" in *:/opt/demo/bin:*) ;; *) echo "PATH not prepended"; exit 1 ;; esac
+              envman off
+              test -z "${DEMO_VAR:-}"
+              case ":$PATH:" in *:/opt/demo/bin:*) echo "PATH not restored"; exit 1 ;; esac
+              echo "'"$sh"' ok"'
+          done
+
+  windows-acl:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -e .
+      - name: Verify actual owner-only file ACL
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP "envman-owner-only.txt"
+          Set-Content -LiteralPath $path -Value "private"
+          envman file chmod $path 600
+          if ($LASTEXITCODE -ne 0) { throw "envman chmod failed" }
+          $acl = Get-Acl -LiteralPath $path
+          $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+          $aces = @($acl.Access)
+          if ($aces.Count -ne 1 -or $aces[0].IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value -ne $sid.Value) {
+            throw "Unexpected ACL: $($aces | Out-String)"
+          }
+
+  shell-fish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -e .
+      - run: sudo apt-get update && sudo apt-get install -y fish
+      - name: use / off in real fish
+        shell: bash
+        run: |
+          export ENVMAN_HOME="$RUNNER_TEMP/envman-fish"
+          export DEMO_BIN="$RUNNER_TEMP/envman-demo/bin"
+          mkdir -p "$ENVMAN_HOME/profiles" "$DEMO_BIN"
+          printf '[env]\nDEMO_VAR = "hi"\n[path]\nprepend = ["%s"]\n' "$DEMO_BIN" > "$ENVMAN_HOME/profiles/demo.toml"
+          fish -c '
+            envman init fish | source; or exit 1
+            envman use demo; or exit 1
+            test "$DEMO_VAR" = hi; or exit 1
+            contains -- "$DEMO_BIN" $PATH; or exit 1
+            envman off; or exit 1
+            not set -q DEMO_VAR; or exit 1
+            not contains -- "$DEMO_BIN" $PATH; or exit 1
+          '
+
+  shell-windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [pwsh, powershell]   # PowerShell 7 and Windows PowerShell 5.1
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -e .
+      - name: use / off in PowerShell
+        run: |
+          $env:ENVMAN_HOME = Join-Path $env:RUNNER_TEMP "envman"
+          New-Item -ItemType Directory -Force (Join-Path $env:ENVMAN_HOME "profiles") | Out-Null
+          @'
+          [env]
+          DEMO_VAR = "hi"
+          [path]
+          prepend = ['C:\demo\bin']
+          '@ | Set-Content -Encoding utf8 (Join-Path $env:ENVMAN_HOME "profiles\demo.toml")
+          envman init powershell | Out-String | Invoke-Expression
+          envman use demo
+          if ($env:DEMO_VAR -ne "hi") { throw "DEMO_VAR not set" }
+          if (($env:PATH -split ';')[0] -ne 'C:\demo\bin') { throw "PATH not prepended: $env:PATH" }
+          envman off
+          if ($env:DEMO_VAR) { throw "DEMO_VAR not cleared" }
+          if (($env:PATH -split ';') -contains 'C:\demo\bin') { throw "PATH not restored" }
+          "powershell integration ok"
+
+  installers:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: install.sh
+        if: runner.os == 'macOS'
+        run: |
+          sh install.sh --no-ai
+          ~/.local/bin/envman --version
+          grep -q "envman init" ~/.zshrc || grep -q "envman init" ~/.bash_profile
+      - name: install.ps1
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./install.ps1 -NoAI
+          & "$env:LOCALAPPDATA\envman\bin\envman.exe" --version
+          if (-not (Select-String -Path $PROFILE.CurrentUserAllHosts -Pattern "envman init" -Quiet)) { throw "hook missing" }
+
+  build:
+    uses: ./.github/workflows/build.yml

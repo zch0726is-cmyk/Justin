@@ -1,0 +1,58 @@
+# Standalone binaries (PyInstaller, onedir) for macOS arm64/x86_64 and Windows x64.
+# Reused by ci.yml (smoke test) and release.yml (publish).
+name: build
+
+on:
+  workflow_call:
+
+jobs:
+  binary:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            asset: envman-macos-arm64.tar.gz
+          - os: macos-15-intel
+            asset: envman-macos-x86_64.tar.gz
+          - os: windows-latest
+            asset: envman-windows-x64.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build
+        shell: bash
+        run: |
+          if [ "${{ matrix.asset }}" = envman-macos-arm64.tar.gz ]; then
+            python -c 'import platform; assert platform.machine() == "arm64"'
+          fi
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller==6.16.0 ".[ai]"
+          pyinstaller --noconfirm --clean --onedir --name envman \
+            --collect-submodules envman --hidden-import anthropic \
+            packaging/pyinstaller/envman_entry.py
+      - name: Smoke test
+        shell: bash
+        run: |
+          ./dist/envman/envman --version
+          ./dist/envman/envman doctor | tee doctor.txt
+          grep -q "AI SDK *anthropic" doctor.txt
+          ./dist/envman/envman sys info
+          ./dist/envman/envman sys tasks
+          ./dist/envman/envman perm list > /dev/null
+          ./dist/envman/envman app list zzz-no-such-app
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: tar -C dist -czf "${{ matrix.asset }}" envman
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path dist\envman -DestinationPath "${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error

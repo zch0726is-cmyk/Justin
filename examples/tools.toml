@@ -1,0 +1,36 @@
+[tools.ripgrep]
+provider = "apt"        # apt | brew | pip | npm | cargo | script
+package = "ripgrep"
+
+[tools.httpie]
+provider = "pip"
+package = "httpie"
+
+[tools.prettier]
+provider = "npm"
+package = "prettier"
+
+[tools.uv]
+provider = "script"
+install = "curl -LsSf https://astral.sh/uv/install.sh | sh"
+update = "uv self update"
+remove = "rm -f ~/.local/bin/uv ~/.local/bin/uvx"
+version = "uv --version | awk '{print $2}'"
+
+# ---- macOS ----
+[tools.vscode]
+provider = "cask"
+package = "visual-studio-code"
+
+[tools.xcode]
+provider = "mas"        # Mac App Store; package is the app id
+package = "497799835"
+
+# ---- Windows ----
+[tools.git-win]
+provider = "winget"
+package = "Git.Git"
+
+[tools.ripgrep-scoop]
+provider = "scoop"
+package = "ripgrep"

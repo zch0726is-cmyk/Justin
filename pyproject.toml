@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "envman"
+version = "0.2.0"
+description = "Environment switching, tool/software management and an AI system assistant"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+ai = ["anthropic>=2.3"]
+
+[project.scripts]
+envman = "envman.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

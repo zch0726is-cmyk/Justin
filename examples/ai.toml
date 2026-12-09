@@ -1,0 +1,6 @@
+# ~/.config/envman/ai.toml
+model = "claude-opus-5-5"
+effort = "high"        # low | medium | high | xhigh | max
+max_turns = 30         # tool-call rounds per request
+max_tokens = 16000
+fallbacks = true       # on a safety decline, the API retries on a fallback model
