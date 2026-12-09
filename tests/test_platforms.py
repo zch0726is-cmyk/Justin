@@ -129,7 +129,7 @@ class WindowsTests(unittest.TestCase):
         self.assertEqual(svc[0]["name"], "Spooler")
 
     def test_set_mode_and_tasks(self):
-        with mock.patch.dict(os.environ, {"USERNAME": "me"}):
+        with mock.patch.object(windows.shutil, "which", return_value=None):
             self.w.set_mode(Path("C:/x/token.txt"), "600")
         self.assertEqual(self.r.ran[-1][:3], ["powershell", "-NoProfile", "-NonInteractive"])
         self.assertIn("SetAccessRuleProtection($true, $false)", self.r.ran[-1][-1])
@@ -137,6 +137,14 @@ class WindowsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.w.set_mode(Path("x"), "755")
         self.assertTrue({"temp-clean", "flush-dns", "component-cleanup", "optimize-drives"} <= set(self.w.tasks()))
+
+    def test_set_mode_prefers_installed_powershell_7(self):
+        exe = r"C:\Program Files\PowerShell\7\pwsh.exe"
+        with mock.patch.object(windows.shutil, "which", return_value=exe):
+            self.assertEqual(self.w.set_mode(Path("C:/x/token.txt"), "600"),
+                             "owner-only (verified ACL)")
+        self.assertEqual(self.r.ran[-1][:4], [exe, "-NoProfile", "-NonInteractive", "-Command"])
+        self.assertIn("Owner-only ACL verification failed", self.r.ran[-1][-1])
 
     def test_temp_clean_only_old_files(self):
         with tempfile.TemporaryDirectory() as d:
