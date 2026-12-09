@@ -377,7 +377,13 @@ class Windows(Platform):
             "$aces[0].AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) "
             "{ throw 'Owner-only ACL verification failed' }"
         )
-        r = self.r.run(_ps(script))
+        # Prefer PowerShell 7 when installed: the parent may carry its module
+        # paths, which Windows PowerShell cannot always load. Keep the inbox
+        # Windows PowerShell fallback for systems without PowerShell 7.
+        cmd = _ps(script)
+        if pwsh := shutil.which("pwsh"):
+            cmd[0] = pwsh
+        r = self.r.run(cmd)
         if r.code != 0:
             raise OSError(f"owner-only ACL change or verification failed for {path}")
         return "owner-only (verified ACL)"
