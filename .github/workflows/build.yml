@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             asset: envman-macos-arm64.tar.gz
           - os: macos-15-intel
             asset: envman-macos-x86_64.tar.gz
@@ -26,6 +26,9 @@ jobs:
       - name: Build
         shell: bash
         run: |
+          if [ "${{ matrix.asset }}" = envman-macos-arm64.tar.gz ]; then
+            python -c 'import platform; assert platform.machine() == "arm64"'
+          fi
           python -m pip install --upgrade pip
           python -m pip install pyinstaller==6.16.0 ".[ai]"
           pyinstaller --noconfirm --clean --onedir --name envman \
