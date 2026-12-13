@@ -153,11 +153,15 @@ def launch(plan: Launch) -> None:
     raise ValueError("桌面版预览支持 Windows 和 macOS。")
 
 
+def _validate_value(value: str) -> None:
+    if any(ord(c) < 32 for c in value):
+        raise ValueError("变量值不能包含换行或控制字符。")
+
+
 def save_profile(name: str, key: str, val: str) -> None:
     config.validate_profile_name(name)
     config.validate_env_key(key)
-    if any(ord(c) < 32 for c in val):
-        raise ValueError("变量值不能包含换行或控制字符。")
+    _validate_value(val)
     base = config.profiles_dir()
     base.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(base / (name + ".toml"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -172,9 +176,114 @@ def make_demo() -> None:
         pass
 
 
+def _field_error(field: str, text: str) -> str:
+    """Use the same rules as save_profile without changing the user's input."""
+    if field == "name":
+        if not text:
+            return "请填写环境名。"
+        try:
+            config.validate_profile_name(text)
+        except config.ConfigError:
+            return "用英文字母或数字开头，之后也可用 . _ -"
+    elif field == "key":
+        if not text:
+            return "请填写变量名。"
+        try:
+            config.validate_env_key(text)
+        except config.ConfigError:
+            if text.upper() == "PATH" or text.upper().startswith("ENVMAN_"):
+                return "PATH 和 ENVMAN_ 开头的名称已保留。"
+            if "-" in text:
+                return "短横线请换成下划线，如 APP-MODE 改为 APP_MODE。"
+            return "仅用英文字母、数字和下划线，不能以数字开头。"
+    else:
+        try:
+            _validate_value(text)
+        except ValueError as exc:
+            return str(exc)
+    return ""
+
+
+def _new_profile_dialog(parent) -> str | None:
+    # Keep tkinter optional for the CLI and headless tests.
+    import tkinter as tk
+    from tkinter import font, simpledialog, ttk
+
+    class ProfileDialog(simpledialog.Dialog):
+        fields = {
+            "name": ("环境名", "例如 work"),
+            "key": ("变量名", "例如 APP_MODE"),
+            "value": ("变量值", "例如 development，也可以留空"),
+        }
+
+        def body(self, master):
+            self.resizable(False, False)
+            self.entries, self.notes = {}, {}
+            self.error_font = font.nametofont("TkDefaultFont", root=self).copy()
+            self.error_font.configure(weight="bold")
+            form = ttk.Frame(master, padding=(14, 12, 14, 0))
+            form.pack()
+            ttk.Label(form, text="仅填写普通变量。配置以明文保存在本机，请勿输入 API Key 或密码。").grid(
+                row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+            form.columnconfigure(1, weight=1)
+            on_edit = self.register(self.edited)
+            for row, (field, (label, hint)) in enumerate(self.fields.items(), 1):
+                ttk.Label(form, text=label).grid(row=row * 2, column=0, sticky="w", padx=(0, 12))
+                entry = self.entries[field] = ttk.Entry(
+                    form, width=42, validate="key", validatecommand=(on_edit, field, "%P"))
+                entry.grid(row=row * 2, column=1, sticky="ew")
+                note = self.notes[field] = ttk.Label(form, text=hint)
+                note.grid(row=row * 2 + 1, column=1, sticky="w", pady=(3, 10))
+            return self.entries["name"]
+
+        def edited(self, field, text):
+            self.report(field, _field_error(field, text))
+            return True  # Give feedback without rejecting a paste or a partial edit.
+
+        def report(self, field, error):
+            self.entries[field].state(["invalid" if error else "!invalid"])
+            self.notes[field].configure(text=error or self.fields[field][1],
+                                        font=self.error_font if error else "TkDefaultFont")
+            return error
+
+        def buttonbox(self):
+            buttons = ttk.Frame(self)
+            buttons.pack(anchor="e", padx=19, pady=(0, 16))
+            cancel = ttk.Button(buttons, text="取消", command=self.cancel)
+            cancel.pack(side="left", padx=(0, 8))
+            ttk.Button(buttons, text="创建环境", command=self.ok, default="active").pack(side="left")
+            for key in ("<Return>", "<KP_Enter>"):
+                self.bind(key, self.ok)
+                cancel.bind(key, self.cancel)
+            self.bind("<Escape>", self.cancel)
+
+        def validate(self):
+            values = {field: entry.get() for field, entry in self.entries.items()}
+            invalid = [k for k, v in values.items() if self.report(k, _field_error(k, v))]
+            if invalid:
+                # Dialog.ok restores initial_focus when validation fails.
+                self.initial_focus = self.entries[invalid[0]]
+                return False
+            # Keep the modal open on an exclusive-create failure, including a late race.
+            try:
+                save_profile(values["name"], values["key"], values["value"])
+            except FileExistsError:
+                self.initial_focus = self.entries["name"]
+                self.report("name", "同名环境已存在，未覆盖。请换个名称。")
+                return False
+            except (OSError, ValueError, config.ConfigError):
+                self.initial_focus = self.entries["name"]
+                self.report("name", "无法保存。请检查文件名及目录写入权限。")
+                return False
+            self.result = values["name"]
+            return True
+
+    return ProfileDialog(parent, "新建环境").result
+
+
 def main() -> None:
     import tkinter as tk
-    from tkinter import filedialog, messagebox, simpledialog, ttk
+    from tkinter import filedialog, messagebox, ttk
 
     root = tk.Tk()
     root.title("envman Desktop · 预览版")
@@ -218,29 +327,20 @@ def main() -> None:
             messagebox.showerror("无法创建示例", str(ex), parent=root)
 
     def create_profile():
-        name = simpledialog.askstring("新建环境", "环境名（如 work，只用英文、数字与短横线）", parent=root)
-        if not name:
+        name = _new_profile_dialog(root)
+        if name is None:
+            new_button.focus_set()
             return
-        name_var = simpledialog.askstring("添加变量", "变量名（如 EDITOR）", parent=root)
-        if not name_var:
-            return
-        value = simpledialog.askstring("添加变量", "普通变量值（如 vim）。请勿输入 API Key 或密码。", parent=root)
-        if value is None:
-            return
-        try:
-            save_profile(name, name_var, value)
-            refresh()
-            profile.set(name)
-            status.set(f"已创建环境 {name}。")
-        except FileExistsError:
-            messagebox.showerror("无法创建", "同名环境已存在，未覆盖。", parent=root)
-        except (OSError, ValueError, config.ConfigError) as ex:
-            messagebox.showerror("无法创建", str(ex), parent=root)
+        refresh()
+        profile.set(name)
+        picker.focus_set()
+        status.set(f"已创建环境 {name}。")
 
     actions = ttk.Frame(frame)
     actions.grid(row=1, column=2)
     ttk.Button(actions, text="创建示例", command=create_demo).pack(side="left")
-    ttk.Button(actions, text="新建", command=create_profile).pack(side="left", padx=(4, 0))
+    new_button = ttk.Button(actions, text="新建", command=create_profile)
+    new_button.pack(side="left", padx=(4, 0))
     line(2, "2. 项目文件夹", folder)
 
     def pick_folder():
