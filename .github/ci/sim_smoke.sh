@@ -37,11 +37,16 @@ codesign -f -s - "$app"
 xcrun simctl install "$udid" "$app" 2>&1 | tee -a "$report"
 start=$(date +%s)
 # LUMAFIX_SELFTEST: LumaFix runs both models on a synthetic photo and logs the results.
-SIMCTL_CHILD_LUMAFIX_SELFTEST=1 xcrun simctl launch "$udid" com.example.LumaFrame 2>&1 | tee -a "$report"
+launched=$(SIMCTL_CHILD_LUMAFIX_SELFTEST=1 xcrun simctl launch "$udid" com.example.LumaFrame 2>&1)
+echo "$launched" | tee -a "$report"
+# Simulator apps are host processes: the pid simctl prints is a host pid
+# (launchctl list inside the simulator misses the app now and then).
+pid=$(echo "$launched" | sed -n 's/.*: *\([0-9][0-9]*\)$/\1/p' | tail -1)
+alive() { [ -n "$pid" ] && ps -p "$pid" > /dev/null 2>&1; }
 for t in 5 10 20 40; do
   sleep $(( t - ($(date +%s) - start) > 0 ? t - ($(date +%s) - start) : 0 ))
-  if xcrun simctl spawn "$udid" launchctl list | grep -q 'com.example.LumaFrame'; then
-    echo "t=${t}s: running" >> "$report"
+  if alive; then
+    echo "t=${t}s: running, rss $(( $(ps -o rss= -p "$pid") / 1024 )) MB" >> "$report"
   else
     echo "t=${t}s: not running" >> "$report"
   fi
@@ -56,8 +61,8 @@ echo "--- LumaFix log" >> "$report"
 xcrun simctl spawn "$udid" log show --last 3m --style compact \
   --predicate 'subsystem == "com.example.LumaFix"' 2>&1 | tail -30 >> "$report"
 echo "--- process" >> "$report"
-if xcrun simctl spawn "$udid" launchctl list | grep -q 'com.example.LumaFrame'; then
-  echo "app still running after 40 s" >> "$report"
+if alive; then
+  echo "app still running after 40 s (pid $pid)" >> "$report"
 else
   echo "app NOT running after 40 s" >> "$report"
 fi
