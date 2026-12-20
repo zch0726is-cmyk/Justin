@@ -96,7 +96,7 @@ jobs:
         run: |
           "${{ steps.py312.outputs.python-path }}" -m venv build/mlenv
           build/mlenv/bin/pip install -q "torch==2.7.*" "torchvision==0.22.*" timm coremltools numpy pillow \
-            "scikit-learn<=1.5.1" pyarrow "transformers>=4.45,<5"
+            "scikit-learn<=1.5.1" pyarrow "transformers==4.57.*"  # same version as models/reference.json (depth)
           # Exported with the PyTorch version coremltools is tested with: LumaVision from the
           # committed heads, LumaDepth from the pretrained Depth Anything V2 Small weights.
           .github/ci/step.sh "Export Core ML" bash -c '

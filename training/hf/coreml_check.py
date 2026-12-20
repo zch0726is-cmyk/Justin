@@ -72,7 +72,8 @@ def reference(scene_head: Path | None, aesthetic_head: Path | None, out: Path,
         with torch.no_grad():
             d = model(_tensor(dims)).numpy()
         # 1/4 resolution keeps the JSON small; compare at the same resolution.
-        ref["depth"] = {"disparity_q": d[:, ::4, ::4].round(4).tolist()}
+        import transformers
+        ref["depth"] = {"disparity_q": d[:, ::4, ::4].round(4).tolist(), "transformers": transformers.__version__}
     if not (scene_head and aesthetic_head):
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(ref))
@@ -180,17 +181,21 @@ def verify_depth(ct, path: Path, ref: dict, ims) -> list[str]:
     _s.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from hf.export_depth import H, W
     m = ct.models.MLModel(str(path))
-    means, corrs = [], []
+    # Bokeh.still only uses disparity ratios ((s - d) / (0.45 s)), so a global
+    # scale is harmless: fit it first, then compare what is left.
+    means, corrs, scales = [], [], []
     for im, want in zip(ims[:4], ref["disparity_q"]):
         got = np.asarray(m.predict({"image": im.resize((W, H))})["disparity"], np.float64).reshape(H, W)[::4, ::4]
         want = np.array(want, np.float64)
-        means.append(float(np.abs(got - want).mean()))
+        a = float((got * want).sum() / max((want * want).sum(), 1e-9))
+        scales.append(a)
+        means.append(float(np.abs(got - a * want).mean()))
         corrs.append(float(np.corrcoef(got.ravel(), want.ravel())[0, 1]))
-    print(f"LumaDepth: mean abs diff max {max(means):.4f}, min correlation {min(corrs):.4f}")
-    if max(means) > DEPTH_MEAN_TOL or min(corrs) < DEPTH_CORR_MIN:
+    print(f"LumaDepth: scale {min(scales):.3f}..{max(scales):.3f}, mean abs diff after scale max {max(means):.4f}, "
+          f"min correlation {min(corrs):.4f} (reference made with transformers {ref.get('transformers', '?')})")
+    if max(means) > DEPTH_MEAN_TOL or min(corrs) < DEPTH_CORR_MIN or not 0.8 <= min(scales) <= max(scales) <= 1.25:
         return ["LumaDepth differs from PyTorch"]
     return []
-
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
