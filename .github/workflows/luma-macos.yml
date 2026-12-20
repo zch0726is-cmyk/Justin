@@ -1,0 +1,132 @@
+name: luma-macos
+
+# Builds and checks everything that needs Apple's toolchain, on a GitHub
+# macOS runner:
+#   - LumaCore unit tests on macOS
+#   - LumaApple type-checked against the iOS SDK, CI kernel compiled
+#   - LumaFix.dylib built, the 0.12 IPA patched -> Luma-0.12.1-unsigned.ipa
+#   - label rules checked against Vision's real taxonomy
+#   - launch smoke test of the patched app in the iOS Simulator
+# Results: the "luma-ipa" artifact and the annotations on the check run.
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths:
+      - "LumaCore/**"
+      - "LumaApple/**"
+      - "ipa-patch/**"
+      - ".github/ci/**"
+      - ".github/workflows/luma-macos.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: luma-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          xc=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$xc"
+          {
+            xcodebuild -version
+            echo "iOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
+            swift --version 2>&1 | head -1
+            sw_vers -productVersion
+          } | tee build-env.txt
+          mkdir -p build/logs && mv build-env.txt build/logs/
+          python3 .github/ci/annotate.py notice "Toolchain" build/logs/build-env.txt
+
+      - name: Unit tests (labels, patcher)
+        run: |
+          .github/ci/step.sh "Label tests" bash -c \
+            'cc -std=c11 -Wall -Wextra -Werror -Iipa-patch/LumaFix ipa-patch/LumaFix/LumaLabels.c ipa-patch/tests/test_labels.c -o build/test_labels && build/test_labels'
+          .github/ci/step.sh "Patcher tests" python3 -m unittest discover -s ipa-patch/tests -p 'test_*.py' -v
+
+      - name: LumaCore tests (macOS)
+        run: .github/ci/step.sh "LumaCore tests" bash -c 'cd LumaCore && swift test'
+
+      - name: Type-check LumaApple for iOS
+        run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          mkdir -p build/ios
+          .github/ci/step.sh "LumaCore iOS module" xcrun -sdk iphoneos swiftc -swift-version 5 \
+            -target arm64-apple-ios17.0 -sdk "$SDK" -parse-as-library \
+            -emit-module -module-name LumaCore -emit-module-path build/ios/LumaCore.swiftmodule \
+            LumaCore/Sources/LumaCore/*.swift
+          .github/ci/step.sh "LumaApple type-check" xcrun -sdk iphoneos swiftc -swift-version 5 \
+            -target arm64-apple-ios17.0 -sdk "$SDK" -parse-as-library -typecheck \
+            -I build/ios -import-objc-header .github/ci/LMLightShim.h LumaApple/*.swift
+
+      - name: Compile Core Image kernel
+        continue-on-error: true
+        run: |
+          .github/ci/step.sh "CI kernel" bash -c '
+            xcrun -sdk iphoneos metal -c -fcikernel LumaApple/LumaKernels.ci.metal -o build/ios/LumaKernels.air &&
+            xcrun -sdk iphoneos metallib -cikernel build/ios/LumaKernels.air -o build/ios/LumaKernels.ci.metallib'
+
+      - name: Vision taxonomy check
+        run: |
+          .github/ci/step.sh "Vision taxonomy" bash -c '
+            clang -fobjc-arc -framework Foundation -framework Vision -Iipa-patch/LumaFix \
+              ipa-patch/tools/vision_taxonomy.m ipa-patch/LumaFix/LumaLabels.c -o build/vision_taxonomy &&
+            build/vision_taxonomy > build/logs/vision_taxonomy.txt; s=$?; cat build/logs/vision_taxonomy.txt; exit $s'
+          python3 .github/ci/annotate.py notice "Vision taxonomy" build/logs/vision_taxonomy.txt
+
+      - name: Build LumaFix.dylib
+        run: |
+          build_dylib() {  # $1 target triple, $2 sdk, $3 output
+            xcrun -sdk "$2" clang -target "$1" -isysroot "$(xcrun --sdk "$2" --show-sdk-path)" \
+              -dynamiclib -fno-objc-arc -fmodules -O2 -Wall \
+              -framework Foundation -framework AVFoundation -framework CoreImage \
+              -framework CoreGraphics -framework Vision \
+              -install_name @executable_path/Frameworks/LumaFix.dylib \
+              -Iipa-patch/LumaFix ipa-patch/LumaFix/LumaFix.m ipa-patch/LumaFix/LumaLabels.c -o "$3"
+          }
+          export -f build_dylib
+          .github/ci/step.sh "LumaFix.dylib" build_dylib arm64-apple-ios15.0 iphoneos build/LumaFix.dylib
+          .github/ci/step.sh "LumaFix.dylib (simulator)" \
+            build_dylib arm64-apple-ios15.0-simulator iphonesimulator build/LumaFix-sim.dylib
+          codesign -f -s - build/LumaFix.dylib
+
+      - name: Patch IPA
+        run: |
+          .github/ci/step.sh "Patch IPA" python3 ipa-patch/patch_ipa.py \
+            --ipa ipa-patch/input/Luma-0.12-unsigned.ipa --dylib build/LumaFix.dylib \
+            --out build/Luma-0.12.1-unsigned.ipa
+          {
+            cat build/logs/Patch_IPA.log
+            echo
+            otool -L build/LumaFix.dylib
+            unzip -l build/Luma-0.12.1-unsigned.ipa
+          } > build/logs/ipa_summary.txt
+          python3 .github/ci/annotate.py notice "Patched IPA" build/logs/ipa_summary.txt
+
+      - name: Simulator smoke test
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          .github/ci/step.sh "Simulator smoke test" .github/ci/sim_smoke.sh
+          python3 .github/ci/annotate.py notice "Simulator smoke test" build/logs/sim_report.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: luma-ipa
+          path: |
+            build/Luma-0.12.1-unsigned.ipa
+            build/LumaFix.dylib
+            build/ios/LumaKernels.ci.metallib
+            build/logs/
+          if-no-files-found: warn
+          retention-days: 30
