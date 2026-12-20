@@ -138,10 +138,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("task", choices=["scene", "aesthetic"])
     ap.add_argument("--head", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--compress", default="int8", choices=["fp16", "int8", "pal8", "pal6g", "pal6"],
-                    help="weight compression (default int8; see compress())")
+    ap.add_argument("--compress", choices=["fp16", "int8", "pal8", "pal6g", "pal6"],
+                    help="weight compression; default: scene int8, aesthetic pal8 (the most accurate "
+                         "modes in the macOS Core ML check; 6-bit modes drift too far)")
     args = ap.parse_args(argv)
-    info = export(args.task, args.head, args.out, args.compress)
+    mode = args.compress or ("int8" if args.task == "scene" else "pal8")
+    info = export(args.task, args.head, args.out, mode)
     print(json.dumps(info, indent=1))
     return 0
 

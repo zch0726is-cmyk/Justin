@@ -44,7 +44,7 @@ python -m aesthetic.export_aesthetic --checkpoint runs/aesthetic/best.pt --out L
 
 ## 3. 快速路径：Hugging Face 数据加 CPU 训练（`hf/`）
 
-不需要 GPU：冻结预训练骨干网络，只训练输出头，在 4 核 CPU 上几十分钟就能跑完。效果不如第 1、2 节的完整微调，但能马上得到可用的 Core ML 模型。仓库里 `training/models/` 下的模型就是这样训练出来的。
+不需要 GPU：冻结预训练骨干网络，只训练输出头，在 4 核 CPU 上几十分钟就能跑完。效果不如第 1、2 节的完整微调，但能马上得到可用的 Core ML 模型。`training/models/heads/` 里的输出头就是这样训练出来的；luma-macos 工作流用它们导出 Core ML 模型并与 PyTorch 核对。
 
 | 用途 | Hugging Face 数据集 | 用量 |
 | --- | --- | --- |
@@ -71,6 +71,8 @@ python -m hf.coreml_check reference --scene-head runs/scene_head/head.pt \
 - “人工偏好”的来源是 AVA 的票数：对每一对图片，用两张图的均分差除以标准误，得到“众人更喜欢 A”的概率，作为 Bradley–Terry 的软标签；票数分不出高下的图片对权重很小。没有用 AI 生成图的偏好数据集，因为它们不是照片。
 - **sunset（日落）没有训练数据**：Hugging Face 上找不到合适的照片集。模型不输出这一类，App 端继续用光度规则（金色光比例）判断。
 - 导出时会核对：导出模型与训练时的计算路径输出一致；macOS CI 会运行 Core ML 预测，与 PyTorch 参考输出比对（`hf/coreml_check.py`）。
+- 量化：默认场景用 8 位线性量化（14 MB），审美用 8 位调色板（84 MB）。CI 比较过 6 位：审美分偏差达 0.5，场景结果出现翻转，所以没有采用。
+- 测试结果：场景模型测试集宏平均召回率 0.775（Places365 等数据，sunset 无数据）；审美模型 AVA 验证集 SRCC 0.648、PLCC 0.659，众人能分出高下的图片对判断正确率 0.82。详见 `models/*.metrics.json`。
 - 许可：Places365、AVA、Food-101、COCO、RVL-CDIP 都是研究用途数据集，商用前必须换成有授权的数据重新训练。
 
 ## 数据格式

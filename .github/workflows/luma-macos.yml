@@ -7,7 +7,7 @@ name: luma-macos
 #   - LumaFix.dylib built, the 0.12 IPA patched -> Luma-0.12.1-unsigned.ipa
 #   - label rules checked against Vision's real taxonomy
 #   - launch smoke test of the patched app in the iOS Simulator
-#   - trained Core ML models (training/models) checked against PyTorch
+#   - Core ML models exported from the trained heads and checked against PyTorch
 # Results: the "luma-ipa" artifact and the annotations on the check run.
 
 on:
@@ -20,7 +20,7 @@ on:
       - ".github/ci/**"
       - ".github/workflows/luma-macos.yml"
       - "training/models/**"
-      - "training/hf/coreml_check.py"
+      - "training/hf/**"
   workflow_dispatch:
 
 permissions:
@@ -88,40 +88,31 @@ jobs:
 
       - uses: actions/setup-python@v5
         id: py312
-        if: hashFiles('training/models/reference.json') != ''
         with:
           python-version: "3.12"  # coremltools ships its native runtime for this version
 
-      - name: Core ML models vs PyTorch
-        if: hashFiles('training/models/reference.json') != ''
-        continue-on-error: true
+      - name: Export and check Core ML models
+        if: hashFiles('training/models/heads/scene_head.pt') != ''
         run: |
-          py="${{ steps.py312.outputs.python-path }}"
-          "$py" -m venv build/mlenv
+          "${{ steps.py312.outputs.python-path }}" -m venv build/mlenv
           build/mlenv/bin/pip install -q "torch==2.7.*" "torchvision==0.22.*" timm coremltools numpy pillow \
             "scikit-learn<=1.5.1" pyarrow
-          check() {  # $1 title, $2 models dir
-            build/mlenv/bin/python training/hf/coreml_check.py verify --models "$2" \
-              --reference training/models/reference.json > "build/logs/$1.txt" 2>&1
-            s=$?; grep -v -E "Failed to load|Fail to import|not been tested|Remote device" "build/logs/$1.txt" > "build/logs/$1.clean.txt"
-            python3 .github/ci/annotate.py notice "Core ML: $1 (exit $s)" "build/logs/$1.clean.txt"
-            return $s
-          }
-          status=0
-          check committed training/models || status=1
-          # Re-export from the committed heads with the PyTorch version coremltools is tested with.
-          for mode in int8 pal6g pal8; do
-            out=build/coreml/$mode; mkdir -p $out
-            (cd training && ../build/mlenv/bin/python -m hf.export_models scene --head models/heads/scene_head.pt \
-               --out ../$out/LumaScene.mlpackage --compress $mode &&
-             ../build/mlenv/bin/python -m hf.export_models aesthetic --head models/heads/aesthetic_head.pt \
-               --out ../$out/LumaAesthetic.mlpackage --compress $mode) > build/logs/export_$mode.txt 2>&1 \
-              || { python3 .github/ci/annotate.py error "export $mode" build/logs/export_$mode.txt; status=1; continue; }
-            du -sh $out/*.mlpackage >> build/logs/sizes.txt
-            check "macos-export-$mode" $out || status=1
-          done
-          python3 .github/ci/annotate.py notice "Core ML sizes" build/logs/sizes.txt
-          exit $status
+          # Exported with the PyTorch version coremltools is tested with, from the committed heads.
+          .github/ci/step.sh "Export Core ML" bash -c '
+            cd training &&
+            ../build/mlenv/bin/python -m hf.export_models scene --head models/heads/scene_head.pt \
+              --out ../build/models/LumaScene.mlpackage &&
+            ../build/mlenv/bin/python -m hf.export_models aesthetic --head models/heads/aesthetic_head.pt \
+              --out ../build/models/LumaAesthetic.mlpackage'
+          cp training/models/*.json build/models/
+          set +e
+          build/mlenv/bin/python training/hf/coreml_check.py verify --models build/models > build/logs/coreml.txt 2>&1
+          s=$?
+          set -e
+          { grep -v -E "Failed to load|Fail to import|not been tested|Remote device" build/logs/coreml.txt; du -sh build/models/*.mlpackage; } \
+            > build/logs/coreml.clean.txt
+          python3 .github/ci/annotate.py notice "Core ML vs PyTorch (exit $s)" build/logs/coreml.clean.txt
+          exit $s
 
       - name: Build LumaFix.dylib
         run: |
@@ -140,8 +131,9 @@ jobs:
           codesign -f -s - build/LumaFix.dylib
 
       - name: Compile scene model
-        if: hashFiles('training/models/LumaScene.mlpackage/Manifest.json') != ''
-        run: .github/ci/step.sh "Compile LumaScene" xcrun coremlcompiler compile training/models/LumaScene.mlpackage build/
+        run: |
+          [ -d build/models/LumaScene.mlpackage ] || exit 0
+          .github/ci/step.sh "Compile LumaScene" xcrun coremlcompiler compile build/models/LumaScene.mlpackage build/
 
       - name: Patch IPA
         run: |
@@ -174,8 +166,7 @@ jobs:
             build/LumaFix.dylib
             build/ios/LumaKernels.ci.metallib
             build/LumaScene.mlmodelc
-            build/coreml/
-            training/models/
+            build/models/
             build/logs/
           if-no-files-found: warn
           retention-days: 30

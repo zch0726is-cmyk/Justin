@@ -26,7 +26,7 @@
 推送到 `claude/**` 分支会自动运行 GitHub Actions（也可以在 Actions 页面手动运行 luma-macos）。完成后在该次运行的 **Artifacts** 中下载 `luma-ipa`，里面是：
 
 - `Luma-0.12.1-unsigned.ipa`：未签名，需要用自己的证书签名后安装（Xcode、Sideloadly、AltStore 等，注入的 dylib 也要一并签名，这些工具默认会处理）
-- `LumaFix.dylib`、`LumaScene.mlmodelc`、`LumaKernels.ci.metallib`、`training/models/`（两个 Core ML 模型）、`logs/`（各步骤日志、Vision 标签对照表、模拟器启动报告、Core ML 与 PyTorch 的比对结果）
+- `LumaFix.dylib`、`LumaScene.mlmodelc`、`LumaKernels.ci.metallib`、`models/`（两个 Core ML 模型及核对结果）、`logs/`（各步骤日志、Vision 标签对照表、模拟器启动报告、Core ML 与 PyTorch 的比对结果）
 
 本地也能打补丁（Linux 或 macOS，只用到 Python 标准库；dylib 必须在 macOS 上编译）：
 

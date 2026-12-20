@@ -23,7 +23,7 @@ docs/          逆向分析报告与本指南
      ```
      Output Files：`$(METAL_LIBRARY_OUTPUT_DIR)/$(INPUT_FILE_BASE).metallib`（`INPUT_FILE_BASE` 为 `LumaKernels.ci`，产物即 `LumaKernels.ci.metallib`）。
    - 没有这个 metallib 时代码会自动跳过 HDR 转移，只输出带 P3 10 bit 的 SDR 成片，不会崩溃。
-4. 把 `training/models/` 下的 `LumaScene.mlpackage`、`LumaAesthetic.mlpackage` 拖进工程（Xcode 会编译成 `.mlmodelc`）。缺少模型时会自动退回“Vision 标签加规则”的判定，仍比 0.12 准确。
+4. 把 `LumaScene.mlpackage`、`LumaAesthetic.mlpackage`（luma-macos 工作流的 `luma-ipa` 产物里的 `models/`，或按 `training/README.md` 第 3 节在本地导出）拖进工程（Xcode 会编译成 `.mlmodelc`）。缺少模型时会自动退回“Vision 标签加规则”的判定，仍比 0.12 准确。
 
 ## 2. 替换点（对照 0.12 的类型）
 
@@ -67,13 +67,14 @@ let display = presenter.update(time: CACurrentMediaTime(), poseHints: plan.poseH
 
 ## 4. 模型
 
-`training/models/` 里已经有两个用 Hugging Face 数据在 CPU 上训练的模型（训练方式见 `training/README.md` 第 3 节），可以直接拖进工程：
+已经用 Hugging Face 数据在 CPU 上训练好两个模型（方法见 `training/README.md` 第 3 节）。仓库里存的是输出头（`training/models/heads/`），luma-macos 工作流会把它们和预训练骨干网络一起导出成 Core ML，与 PyTorch 逐一核对后放进产物：
 
 | 模型 | 输入 | 输出 | 指标 |
 | --- | --- | --- | --- |
-| `LumaScene.mlpackage`（11 MB，6 bit） | 224×224，中心裁切 | 分类器，标签为 `SceneKind` 的 rawValue | 测试集宏平均召回率 0.775；0.12 的混淆组合：建筑↔天空 2.9%、室内↔花卉 0.6%、美食↔花卉 0% |
-| `LumaAesthetic.mlpackage`（66 MB，6 bit） | 224×224，等比缩放加黑边 | `score`（1–10）、`preference`、`distribution` | AVA 验证集 SRCC 0.648，众人能分出高下的图片对判断正确率 0.82 |
+| `LumaScene.mlpackage`（14 MB，8 位线性量化） | 224×224，中心裁切 | 分类器，标签为 `SceneKind` 的 rawValue | 测试集宏平均召回率 0.775；0.12 的混淆组合：建筑↔天空 2.9%、室内↔花卉 0.6%、美食↔花卉 0% |
+| `LumaAesthetic.mlpackage`（84 MB，8 位调色板量化） | 224×224，等比缩放加黑边 | `score`（1–10）、`preference`、`distribution` | AVA 验证集 SRCC 0.648，众人能分出高下的图片对判断正确率 0.82 |
 
+- 6 位量化会让输出明显偏离（审美分差到 0.5），所以用 8 位；CI 里的 Core ML 结果与 PyTorch 相比：场景最大概率差约 0.02，审美分最大差约 0.1。
 - 场景模型没有 sunset（日落）的训练数据，日落仍由 `SceneFusion` 的光度规则判断；湖泊倒影↔海岸（12.7%）、街道↔建筑（8.3%）仍有混淆。
 - 要达到 `training/README.md` 里定的上线标准（宏平均召回率 ≥ 0.85），需要用第 1、2 节的方式，在 GPU 上用取景器真实画面做完整微调。
 - 数据集多为研究许可，商用前要换成有授权的数据重新训练。
