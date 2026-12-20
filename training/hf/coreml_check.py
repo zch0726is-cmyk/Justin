@@ -51,7 +51,8 @@ def _tensor(ims):
 
 def reference(scene_head: Path | None, aesthetic_head: Path | None, out: Path,
               vision_heads: Path | None = None, depth: str | None = None, framing: Path | None = None,
-              view_as_crop: bool = False) -> None:
+              view_as_crop: bool = False, judge: list[Path] | None = None,
+              blend: Path | None = None) -> None:
     import torch
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -61,7 +62,7 @@ def reference(scene_head: Path | None, aesthetic_head: Path | None, out: Path,
     ref = json.loads(out.read_text()) if out.exists() else {}
     if vision_heads:
         from hf.export_vision import OUTPUTS, build as build_vision
-        model = build_vision(vision_heads, framing, view_as_crop)[0]
+        model = build_vision(vision_heads, framing, view_as_crop, judge, blend)[0]
         with torch.no_grad():
             outs = [t.numpy() for t in model(x)]
         names = OUTPUTS + (["framing"] if framing else [])
@@ -223,6 +224,8 @@ def main(argv: list[str]) -> int:
     r.add_argument("--depth", help="Depth Anything V2 Small weights (HF id or directory)")
     r.add_argument("--framing", type=Path, help="framing_head.pt (hf/train_framing.py)")
     r.add_argument("--view-as-crop", action="store_true")
+    r.add_argument("--judge", type=Path, nargs="*", help="judge_head.pt files (hf/train_judge.py)")
+    r.add_argument("--blend", type=Path, help="per-head weights (hf/blend_judge.py)")
     r.add_argument("--out", type=Path, required=True)
     v = sub.add_parser("verify")
     v.add_argument("--models", type=Path, required=True)
@@ -230,7 +233,7 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     if args.cmd == "reference":
         reference(args.scene_head, args.aesthetic_head, args.out, args.vision_heads, args.depth, args.framing,
-                  args.view_as_crop)
+                  args.view_as_crop, args.judge, args.blend)
         return 0
     return verify(args.models, args.reference)
 

@@ -23,7 +23,7 @@
 
 注入库通过 `LC_LOAD_WEAK_DYLIB @executable_path/Frameworks/LumaFix.dylib` 加载，只处理来自 App 自身代码的调用。
 
-**六个模型怎么分工**：场景、审美、构图（含新的取景模型：画面好不好、该推近还是拉远，拍后裁切选择也用它的取景分）、光线、人像五个都是 LumaVision 的输出头，共用一个冻结的 CLIP ViT-B/32 骨干，一次推理全部算出（约 86 MB，8 位调色板）；深度是单独的 `LumaDepth`（约 25 MB，8 位）。各模型的数据和指标见 `training/README.md` 第 4 节。
+**六个模型怎么分工**：场景、审美、构图（含新的取景模型：画面好不好、该推近还是拉远，拍后裁切选择也用它的取景分）、光线、人像五个都是 LumaVision 的输出头，共用一个冻结的 CLIP ViT-B/32 骨干，一次推理全部算出（各输出头读骨干多层的特征，审美另有一个专门的主干，按头和旧头融合；审美在完整 AVA 测试集上 SRCC 0.683，旧版 0.644）（约 86 MB，8 位调色板）；深度是单独的 `LumaDepth`（约 25 MB，8 位）。各模型的数据和指标见 `training/README.md` 第 4 节。
 
 **调度与架构**（`LumaFix/LumaModels.m`，决策规则在纯 C 的 `LumaFix/LumaPolicy.c`，有单元测试 `tests/test_policy.c`）：
 - **取景器不再等模型**：App 每帧先把画面做成 CGImage 再交给 Vision。注入库记住这张图，到点时在自己的队列上跑 LumaVision，和 App 自己的 Vision 请求并行；同一时间只跑一帧，忙时来的帧直接跳过（只算最新的）。App 的取景分析不再因为模型变慢。

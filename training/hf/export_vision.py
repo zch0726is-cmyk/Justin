@@ -44,7 +44,8 @@ OUTPUTS = ["scene", "aesthetic", "composition", "lighting", "portrait"]
 CELLS = [(0, 3), (2, 5), (4, 7)]  # hf/framing_feats.py
 
 
-def build(heads_path: Path, framing_path: Path | None = None, view_as_crop: bool = False):
+def build(heads_path: Path, framing_path: Path | None = None, view_as_crop: bool = False,
+          judge_paths: list[Path] | None = None, blend_path: Path | None = None):
     import timm
     import torch
     import torch.nn as nn
@@ -57,6 +58,14 @@ def build(heads_path: Path, framing_path: Path | None = None, view_as_crop: bool
     n = ck["norms"]
 
     fr = torch.load(framing_path, map_location="cpu", weights_only=False) if framing_path else None
+    jds = [torch.load(p, map_location="cpu", weights_only=False) for p in (judge_paths or [])]
+    jd = jds[0] if jds else None
+    # per head: weights over (old heads, judge 1, judge 2, ...) from hf/blend_judge.py;
+    # without a blend file, the first judge alone
+    weights = json.loads(Path(blend_path).read_text())["weights"] if blend_path else {}
+    def w_of(head):
+        w = weights.get(head)
+        return w if w is not None else [0.0, 1.0] + [0.0] * (len(jds) - 1)
 
     class LumaVision(nn.Module):
         def __init__(self):
@@ -76,6 +85,16 @@ def build(heads_path: Path, framing_path: Path | None = None, view_as_crop: bool
             self.light_class = mlp(dim, len(ck["light_classes"]))
             self.portrait = mlp(dim, 1)
             self.eyes = mlp(dim, 1)
+            if jd is not None:
+                from hf.judge_feats import multilevel
+                from hf.train_judge import build_judge
+                self.levels = multilevel(backbone)
+                self.judges = nn.ModuleList()
+                for c in jds:
+                    j = build_judge(dim=c["dim"], width=c["width"], layers=c["layers"], tokens=c["tokens"])
+                    j.load_state_dict(c["state"])
+                    self.judges.append(j.eval())
+                self.ava_mu_j, self.ava_sd_j = jd["norms"]["ava"]  # full AVA (the old pair came from a 10 % subset)
             self.register_buffer("mean", torch.tensor(cfg["mean"]).view(1, 3, 1, 1))
             self.register_buffer("std", torch.tensor(cfg["std"]).view(1, 3, 1, 1))
             self.register_buffer("bins", torch.arange(1, 11, dtype=torch.float32))
@@ -84,22 +103,51 @@ def build(heads_path: Path, framing_path: Path | None = None, view_as_crop: bool
             self.light_idx = aadb_attrs.index("Light")
 
         def forward(self, x):  # x in [0, 1]
-            t = self.backbone.forward_features((x - self.mean) / self.std)  # B x 50 x 768
-            f = t[:, 0]  # the pooled feature (class token) every head was trained on
-            scene = torch.softmax(self.scene(f), -1)
-            dist, pref = self.aesthetic(f)
-            score = (dist * self.bins).sum(-1, keepdim=True)
-            aesthetic = torch.cat([score, pref.unsqueeze(-1), (score - self.ava_mu) / self.ava_sd], -1)
-            a = self.aadb(f)
-            composition = torch.cat([self.crop(f), a[:, self.comp_idx]], -1)
-            lighting = torch.cat([a[:, self.light_idx:self.light_idx + 1], self.spaq(f), self.koniq(f),
-                                  torch.softmax(self.light_class(f), -1)], -1)
-            portrait = torch.cat([self.portrait(f), torch.sigmoid(self.eyes(f))], -1)
+            xn = (x - self.mean) / self.std
+            if jd is not None:  # LumaJudge (hf/train_judge.py), blended with the old heads per head
+                tok20 = self.levels(xn)  # B x 20 x 768; token 0 = the class token, 1-9 = cells
+                f = tok20[:, 0]
+                dist0, pref0 = self.aesthetic(f)
+                cands = [{"scene": torch.softmax(self.scene(f), -1), "dist": dist0, "pref": pref0, "aadb": self.aadb(f),
+                          "spaq": self.spaq(f), "koniq": self.koniq(f), "portrait": self.portrait(f),
+                          "light": torch.softmax(self.light_class(f), -1), "eyes": self.eyes(f)[:, 0]}]
+                for j in self.judges:
+                    o = j(tok20)
+                    cands.append({**o, "scene": torch.softmax(o["scene"], -1), "light": torch.softmax(o["light"], -1)})
+
+                def mix(head):
+                    out = None
+                    for wi, c in zip(w_of(head), cands):
+                        if wi:
+                            out = wi * c[head] if out is None else out + wi * c[head]
+                    return out
+
+                scene = mix("scene")
+                score = (mix("dist") * self.bins).sum(-1, keepdim=True)
+                aesthetic = torch.cat([score, mix("pref").unsqueeze(-1), (score - self.ava_mu_j) / self.ava_sd_j], -1)
+                a = mix("aadb")
+                composition = torch.cat([a[:, :1], a[:, self.comp_idx]], -1)  # [0] is the framing view score
+                lighting = torch.cat([a[:, self.light_idx:self.light_idx + 1], mix("spaq"), mix("koniq"), mix("light")], -1)
+                portrait = torch.cat([mix("portrait"), torch.sigmoid(mix("eyes")).unsqueeze(-1)], -1)
+                tok = tok20[:, :10]
+            else:
+                t = self.backbone.forward_features(xn)  # B x 50 x 768
+                f = t[:, 0]  # the pooled feature (class token) every head was trained on
+                scene = torch.softmax(self.scene(f), -1)
+                dist, pref = self.aesthetic(f)
+                score = (dist * self.bins).sum(-1, keepdim=True)
+                aesthetic = torch.cat([score, pref.unsqueeze(-1), (score - self.ava_mu) / self.ava_sd], -1)
+                a = self.aadb(f)
+                composition = torch.cat([self.crop(f), a[:, self.comp_idx]], -1)
+                lighting = torch.cat([a[:, self.light_idx:self.light_idx + 1], self.spaq(f), self.koniq(f),
+                                      torch.softmax(self.light_class(f), -1)], -1)
+                portrait = torch.cat([self.portrait(f), torch.sigmoid(self.eyes(f))], -1)
+                if fr is not None:
+                    g = t[:, 1:].reshape(t.shape[0], 7, 7, t.shape[-1])
+                    cells = [g[:, r0:r1, c0:c1].mean((1, 2)) for r0, r1 in CELLS for c0, c1 in CELLS]
+                    tok = torch.stack([f] + cells, 1)
             if fr is None:
                 return scene, aesthetic, composition, lighting, portrait
-            g = t[:, 1:].reshape(t.shape[0], 7, 7, t.shape[-1])
-            cells = [g[:, r0:r1, c0:c1].mean((1, 2)) for r0, r1 in CELLS for c0, c1 in CELLS]
-            tok = torch.stack([f] + cells, 1)
             view, zoom, logits, _ = self.framing(tok)
             view = (view - self.view_mu) / self.view_sd
             p = torch.softmax(logits, -1)
@@ -114,11 +162,12 @@ def build(heads_path: Path, framing_path: Path | None = None, view_as_crop: bool
     return m.eval(), ck
 
 
-def export(heads: Path, out: Path, mode: str, framing: Path | None = None, view_as_crop: bool = False) -> dict:
+def export(heads: Path, out: Path, mode: str, framing: Path | None = None, view_as_crop: bool = False,
+           judges: list[Path] | None = None, blend: Path | None = None) -> dict:
     import coremltools as ct
     import torch
 
-    model, ck = build(heads, framing, view_as_crop)
+    model, ck = build(heads, framing, view_as_crop, judges, blend)
     outputs = OUTPUTS + (["framing"] if framing else [])
     example = torch.rand(1, 3, SIZE, SIZE)
     prog = torch.export.export(model, (example,)).run_decompositions({})
@@ -136,6 +185,8 @@ def export(heads: Path, out: Path, mode: str, framing: Path | None = None, view_
     meta["scene_classes"] = ",".join(ck["scene_classes"])
     meta["light_classes"] = ",".join(ck["light_classes"])
     meta["input"] = "224x224 RGB, letterbox (.scaleFit)"
+    if judges:
+        meta["heads"] = "LumaJudge: shared trunk on multi-level tokens (blocks 4, 6, 8, 10, 12 + 3x3 cells)"
     if framing:
         meta["framing"] = "view z, zoom log (+ tighter), P(wider), P(tighter)" + ("; composition[0] = view z" if view_as_crop else "")
     mlmodel.save(str(out))
@@ -150,8 +201,11 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--compress", choices=["fp16", "int8", "pal8", "pal6g", "pal6"], default="pal8")
     ap.add_argument("--framing", type=Path, help="framing_head.pt from hf/train_framing.py")
     ap.add_argument("--view-as-crop", action="store_true", help="the framing view score replaces composition[0]")
+    ap.add_argument("--judge", type=Path, nargs="*", help="judge_head.pt files from hf/train_judge.py")
+    ap.add_argument("--blend", type=Path, help="per-head weights from hf/blend_judge.py (old heads first)")
     args = ap.parse_args(argv)
-    print(json.dumps(export(args.heads, args.out, args.compress, args.framing, args.view_as_crop), indent=1))
+    print(json.dumps(export(args.heads, args.out, args.compress, args.framing, args.view_as_crop, args.judge, args.blend),
+                      indent=1))
     return 0
 
 

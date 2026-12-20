@@ -1,0 +1,744 @@
+{
+ "note": "hf/judge_feats.py + hf/train_judge.py + hf/blend_judge.py. judge = all heads on multi-level tokens (AVA full, TAD66K, AADB, KonIQ, SPAQ, scene, eyes); judge_aes = larger trunk on AVA + TAD66K only; blend = per-head weights over (old class-token heads, judge, judge_aes) chosen on validation, scored once on test. old_* = the previous heads on the same test photos.",
+ "photos": {
+  "ava": {
+   "train": 216002,
+   "val": 11368,
+   "test": 28132
+  },
+  "tadall": {
+   "train": 46070,
+   "val": 6178,
+   "test": 14079
+  },
+  "aadb": {
+   "train": 8458,
+   "val": 500,
+   "test": 1000
+  },
+  "koniq": {
+   "train": 7058,
+   "val": 1000,
+   "test": 2015
+  },
+  "spaq": {
+   "train": 8010,
+   "val": 890,
+   "test": 2225
+  },
+  "scene": {
+   "train": 23193,
+   "val": 2715,
+   "test": 1372
+  },
+  "eyes": {
+   "train": 10184,
+   "val": 1221,
+   "test": 595
+  }
+ },
+ "judge_test": {
+  "ava": {
+   "ava_srcc": 0.6709,
+   "ava_plcc": 0.6811,
+   "ava_binary_acc": 0.7929,
+   "ava_pair_acc_pref": 0.8292,
+   "old_ava_srcc": 0.6437,
+   "old_ava_pair_acc_pref": 0.8136
+  },
+  "tadall": {
+   "portrait_tad_portrait_srcc": 0.5297,
+   "old_portrait_tad_portrait_srcc": 0.5576,
+   "tad_tad_score_srcc": 0.4427,
+   "light_acc": 0.8739,
+   "old_light_acc": 0.8864
+  },
+  "aadb": {
+   "aadb_score_srcc": 0.651,
+   "old_aadb_score_srcc": 0.6658,
+   "aadb_RuleOfThirds_srcc": 0.1879,
+   "old_aadb_RuleOfThirds_srcc": 0.2203,
+   "aadb_BalacingElements_srcc": 0.2665,
+   "old_aadb_BalacingElements_srcc": 0.2415,
+   "aadb_Symmetry_srcc": 0.1232,
+   "old_aadb_Symmetry_srcc": 0.1304,
+   "aadb_Repetition_srcc": 0.3146,
+   "old_aadb_Repetition_srcc": 0.3137,
+   "aadb_Object_srcc": 0.6704,
+   "old_aadb_Object_srcc": 0.6796,
+   "aadb_DoF_srcc": 0.4335,
+   "old_aadb_DoF_srcc": 0.4395,
+   "aadb_ColorHarmony_srcc": 0.4576,
+   "old_aadb_ColorHarmony_srcc": 0.4504,
+   "aadb_VividColor_srcc": 0.6457,
+   "old_aadb_VividColor_srcc": 0.6564,
+   "aadb_Content_srcc": 0.5795,
+   "old_aadb_Content_srcc": 0.5961,
+   "aadb_Light_srcc": 0.4358,
+   "old_aadb_Light_srcc": 0.4507,
+   "aadb_MotionBlur_srcc": 0.0582,
+   "old_aadb_MotionBlur_srcc": 0.0538
+  },
+  "koniq": {
+   "koniq_mos_srcc": 0.8206,
+   "old_koniq_mos_srcc": 0.8237
+  },
+  "spaq": {
+   "spaq_MOS_srcc": 0.8842,
+   "old_spaq_MOS_srcc": 0.8788,
+   "spaq_Brightness_srcc": 0.7827,
+   "old_spaq_Brightness_srcc": 0.781,
+   "spaq_Colorfulness_srcc": 0.7729,
+   "old_spaq_Colorfulness_srcc": 0.771,
+   "spaq_Contrast_srcc": 0.7828,
+   "old_spaq_Contrast_srcc": 0.7802,
+   "spaq_Noisiness_srcc": 0.7988,
+   "old_spaq_Noisiness_srcc": 0.7922,
+   "spaq_Sharpness_srcc": 0.8743,
+   "old_spaq_Sharpness_srcc": 0.8701,
+   "light_acc": 0.9746,
+   "old_light_acc": 0.9492
+  },
+  "scene": {
+   "scene_acc": 0.7945,
+   "scene_macro_recall": 0.7875,
+   "old_scene_acc": 0.8069,
+   "old_scene_macro_recall": 0.7917
+  },
+  "eyes": {
+   "eyes_acc": 1.0
+  }
+ },
+ "judge_aes_test": {
+  "ava": {
+   "ava_srcc": 0.6773,
+   "ava_plcc": 0.6868,
+   "ava_binary_acc": 0.7963,
+   "ava_pair_acc_pref": 0.8313,
+   "old_ava_srcc": 0.6437,
+   "old_ava_pair_acc_pref": 0.8136
+  },
+  "tadall": {
+   "portrait_tad_portrait_srcc": 0.5393,
+   "old_portrait_tad_portrait_srcc": 0.5576,
+   "tad_tad_score_srcc": 0.3873,
+   "light_acc": 0.8803,
+   "old_light_acc": 0.8864
+  }
+ },
+ "blend": {
+  "scene": {
+   "sources": [
+    "scene"
+   ],
+   "weights": {
+    "old": 0.75,
+    "judge": 0.25,
+    "judge_aes": 0.0
+   },
+   "test_blend": 0.8118,
+   "test_each": {
+    "old": 0.7917,
+    "judge": 0.7875
+   }
+  },
+  "dist": {
+   "sources": [
+    "ava"
+   ],
+   "weights": {
+    "old": 0.0,
+    "judge": 0.5,
+    "judge_aes": 0.5
+   },
+   "test_blend": 0.683,
+   "test_each": {
+    "old": 0.6437,
+    "judge": 0.6709,
+    "judge_aes": 0.6773
+   }
+  },
+  "pref": {
+   "sources": [
+    "ava"
+   ],
+   "weights": {
+    "old": 0.0,
+    "judge": 0.5,
+    "judge_aes": 0.5
+   },
+   "test_blend": 0.6829,
+   "test_each": {
+    "old": 0.6434,
+    "judge": 0.6706,
+    "judge_aes": 0.6767
+   }
+  },
+  "aadb": {
+   "sources": [
+    "aadb"
+   ],
+   "weights": {
+    "old": 0.5,
+    "judge": 0.5,
+    "judge_aes": 0.0
+   },
+   "test_blend": 0.4171,
+   "test_each": {
+    "old": 0.4082,
+    "judge": 0.402
+   }
+  },
+  "spaq": {
+   "sources": [
+    "spaq"
+   ],
+   "weights": {
+    "old": 0.5,
+    "judge": 0.5,
+    "judge_aes": 0.0
+   },
+   "test_blend": 0.8263,
+   "test_each": {
+    "old": 0.8122,
+    "judge": 0.816
+   }
+  },
+  "koniq": {
+   "sources": [
+    "koniq"
+   ],
+   "weights": {
+    "old": 0.5,
+    "judge": 0.5,
+    "judge_aes": 0.0
+   },
+   "test_blend": 0.8383,
+   "test_each": {
+    "old": 0.8237,
+    "judge": 0.8206
+   }
+  },
+  "portrait": {
+   "sources": [
+    "tadall"
+   ],
+   "weights": {
+    "old": 0.25,
+    "judge": 0.25,
+    "judge_aes": 0.5
+   },
+   "test_blend": 0.5725,
+   "test_each": {
+    "old": 0.5576,
+    "judge": 0.5297,
+    "judge_aes": 0.5393
+   }
+  },
+  "light": {
+   "sources": [
+    "tadall",
+    "spaq"
+   ],
+   "weights": {
+    "old": 0.75,
+    "judge": 0.25,
+    "judge_aes": 0.0
+   },
+   "test_blend": 0.9286,
+   "test_each": {
+    "old": 0.9178,
+    "judge": 0.9242
+   }
+  },
+  "eyes": {
+   "sources": [
+    "eyes"
+   ],
+   "weights": {
+    "old": 1.0,
+    "judge": 0.0,
+    "judge_aes": 0.0
+   },
+   "test_blend": 1.0,
+   "test_each": {
+    "old": 1.0,
+    "judge": 1.0
+   }
+  }
+ },
+ "judge_history": [
+  {
+   "epoch": 0,
+   "loss": 4.693,
+   "val_selection": 0.7088,
+   "ava.ava_srcc": 0.6325,
+   "ava.ava_plcc": 0.6427,
+   "ava.ava_binary_acc": 0.7821,
+   "ava.ava_pair_acc_pref": 0.8189,
+   "tadall.portrait_tad_portrait_srcc": 0.4216,
+   "tadall.tad_tad_score_srcc": 0.4286,
+   "tadall.light_acc": 0.8635,
+   "aadb.aadb_score_srcc": 0.6724,
+   "aadb.aadb_RuleOfThirds_srcc": 0.2547,
+   "aadb.aadb_BalacingElements_srcc": 0.2506,
+   "aadb.aadb_Symmetry_srcc": 0.2203,
+   "aadb.aadb_Repetition_srcc": 0.283,
+   "aadb.aadb_Object_srcc": 0.6751,
+   "aadb.aadb_DoF_srcc": 0.3802,
+   "aadb.aadb_ColorHarmony_srcc": 0.448,
+   "aadb.aadb_VividColor_srcc": 0.6374,
+   "aadb.aadb_Content_srcc": 0.589,
+   "aadb.aadb_Light_srcc": 0.4603,
+   "aadb.aadb_MotionBlur_srcc": 0.1384,
+   "koniq.koniq_mos_srcc": 0.7963,
+   "spaq.spaq_MOS_srcc": 0.8739,
+   "spaq.spaq_Brightness_srcc": 0.7604,
+   "spaq.spaq_Colorfulness_srcc": 0.7629,
+   "spaq.spaq_Contrast_srcc": 0.7749,
+   "spaq.spaq_Noisiness_srcc": 0.7895,
+   "spaq.spaq_Sharpness_srcc": 0.8741,
+   "spaq.light_acc": 1.0,
+   "scene.scene_acc": 0.7926,
+   "scene.scene_macro_recall": 0.7663,
+   "eyes.eyes_acc": 0.9984
+  },
+  {
+   "epoch": 1,
+   "loss": 3.2869,
+   "val_selection": 0.7241,
+   "ava.ava_srcc": 0.6474,
+   "ava.ava_plcc": 0.6558,
+   "ava.ava_binary_acc": 0.7877,
+   "ava.ava_pair_acc_pref": 0.8192,
+   "tadall.portrait_tad_portrait_srcc": 0.4846,
+   "tadall.tad_tad_score_srcc": 0.4512,
+   "tadall.light_acc": 0.8551,
+   "aadb.aadb_score_srcc": 0.6791,
+   "aadb.aadb_RuleOfThirds_srcc": 0.2523,
+   "aadb.aadb_BalacingElements_srcc": 0.2552,
+   "aadb.aadb_Symmetry_srcc": 0.1661,
+   "aadb.aadb_Repetition_srcc": 0.3128,
+   "aadb.aadb_Object_srcc": 0.6737,
+   "aadb.aadb_DoF_srcc": 0.4079,
+   "aadb.aadb_ColorHarmony_srcc": 0.4634,
+   "aadb.aadb_VividColor_srcc": 0.6734,
+   "aadb.aadb_Content_srcc": 0.5884,
+   "aadb.aadb_Light_srcc": 0.4803,
+   "aadb.aadb_MotionBlur_srcc": 0.1361,
+   "koniq.koniq_mos_srcc": 0.8188,
+   "spaq.spaq_MOS_srcc": 0.8851,
+   "spaq.spaq_Brightness_srcc": 0.7823,
+   "spaq.spaq_Colorfulness_srcc": 0.7791,
+   "spaq.spaq_Contrast_srcc": 0.7897,
+   "spaq.spaq_Noisiness_srcc": 0.8111,
+   "spaq.spaq_Sharpness_srcc": 0.8827,
+   "spaq.light_acc": 1.0,
+   "scene.scene_acc": 0.7878,
+   "scene.scene_macro_recall": 0.772,
+   "eyes.eyes_acc": 0.9992
+  },
+  {
+   "epoch": 2,
+   "loss": 3.0568,
+   "val_selection": 0.7234,
+   "ava.ava_srcc": 0.6533,
+   "ava.ava_plcc": 0.6623,
+   "ava.ava_binary_acc": 0.788,
+   "ava.ava_pair_acc_pref": 0.8282,
+   "tadall.portrait_tad_portrait_srcc": 0.4727,
+   "tadall.tad_tad_score_srcc": 0.4543,
+   "tadall.light_acc": 0.8517,
+   "aadb.aadb_score_srcc": 0.6741,
+   "aadb.aadb_RuleOfThirds_srcc": 0.2791,
+   "aadb.aadb_BalacingElements_srcc": 0.2648,
+   "aadb.aadb_Symmetry_srcc": 0.2252,
+   "aadb.aadb_Repetition_srcc": 0.3046,
+   "aadb.aadb_Object_srcc": 0.6839,
+   "aadb.aadb_DoF_srcc": 0.4029,
+   "aadb.aadb_ColorHarmony_srcc": 0.4602,
+   "aadb.aadb_VividColor_srcc": 0.6615,
+   "aadb.aadb_Content_srcc": 0.5815,
+   "aadb.aadb_Light_srcc": 0.4873,
+   "aadb.aadb_MotionBlur_srcc": 0.1043,
+   "koniq.koniq_mos_srcc": 0.8131,
+   "spaq.spaq_MOS_srcc": 0.8869,
+   "spaq.spaq_Brightness_srcc": 0.785,
+   "spaq.spaq_Colorfulness_srcc": 0.778,
+   "spaq.spaq_Contrast_srcc": 0.7821,
+   "spaq.spaq_Noisiness_srcc": 0.8164,
+   "spaq.spaq_Sharpness_srcc": 0.8844,
+   "spaq.light_acc": 0.9815,
+   "scene.scene_acc": 0.8066,
+   "scene.scene_macro_recall": 0.7933,
+   "eyes.eyes_acc": 0.9984
+  },
+  {
+   "epoch": 3,
+   "loss": 2.8429,
+   "val_selection": 0.7327,
+   "ava.ava_srcc": 0.6601,
+   "ava.ava_plcc": 0.6692,
+   "ava.ava_binary_acc": 0.7911,
+   "ava.ava_pair_acc_pref": 0.8327,
+   "tadall.portrait_tad_portrait_srcc": 0.542,
+   "tadall.tad_tad_score_srcc": 0.4595,
+   "tadall.light_acc": 0.8517,
+   "aadb.aadb_score_srcc": 0.6863,
+   "aadb.aadb_RuleOfThirds_srcc": 0.2611,
+   "aadb.aadb_BalacingElements_srcc": 0.2681,
+   "aadb.aadb_Symmetry_srcc": 0.1983,
+   "aadb.aadb_Repetition_srcc": 0.2918,
+   "aadb.aadb_Object_srcc": 0.693,
+   "aadb.aadb_DoF_srcc": 0.4416,
+   "aadb.aadb_ColorHarmony_srcc": 0.4491,
+   "aadb.aadb_VividColor_srcc": 0.6606,
+   "aadb.aadb_Content_srcc": 0.5951,
+   "aadb.aadb_Light_srcc": 0.4997,
+   "aadb.aadb_MotionBlur_srcc": 0.1109,
+   "koniq.koniq_mos_srcc": 0.8185,
+   "spaq.spaq_MOS_srcc": 0.8855,
+   "spaq.spaq_Brightness_srcc": 0.7846,
+   "spaq.spaq_Colorfulness_srcc": 0.7772,
+   "spaq.spaq_Contrast_srcc": 0.7882,
+   "spaq.spaq_Noisiness_srcc": 0.8097,
+   "spaq.spaq_Sharpness_srcc": 0.8836,
+   "spaq.light_acc": 0.9815,
+   "scene.scene_acc": 0.7967,
+   "scene.scene_macro_recall": 0.7822,
+   "eyes.eyes_acc": 0.9975
+  },
+  {
+   "epoch": 4,
+   "loss": 2.6842,
+   "val_selection": 0.735,
+   "ava.ava_srcc": 0.6632,
+   "ava.ava_plcc": 0.6735,
+   "ava.ava_binary_acc": 0.7932,
+   "ava.ava_pair_acc_pref": 0.83,
+   "tadall.portrait_tad_portrait_srcc": 0.5637,
+   "tadall.tad_tad_score_srcc": 0.4631,
+   "tadall.light_acc": 0.8644,
+   "aadb.aadb_score_srcc": 0.6818,
+   "aadb.aadb_RuleOfThirds_srcc": 0.2561,
+   "aadb.aadb_BalacingElements_srcc": 0.2394,
+   "aadb.aadb_Symmetry_srcc": 0.1847,
+   "aadb.aadb_Repetition_srcc": 0.3086,
+   "aadb.aadb_Object_srcc": 0.6889,
+   "aadb.aadb_DoF_srcc": 0.4418,
+   "aadb.aadb_ColorHarmony_srcc": 0.4463,
+   "aadb.aadb_VividColor_srcc": 0.6549,
+   "aadb.aadb_Content_srcc": 0.5884,
+   "aadb.aadb_Light_srcc": 0.4907,
+   "aadb.aadb_MotionBlur_srcc": 0.1181,
+   "koniq.koniq_mos_srcc": 0.8141,
+   "spaq.spaq_MOS_srcc": 0.8861,
+   "spaq.spaq_Brightness_srcc": 0.7829,
+   "spaq.spaq_Colorfulness_srcc": 0.7751,
+   "spaq.spaq_Contrast_srcc": 0.7859,
+   "spaq.spaq_Noisiness_srcc": 0.8138,
+   "spaq.spaq_Sharpness_srcc": 0.8832,
+   "spaq.light_acc": 0.963,
+   "scene.scene_acc": 0.8037,
+   "scene.scene_macro_recall": 0.7876,
+   "eyes.eyes_acc": 0.9975
+  },
+  {
+   "epoch": 5,
+   "loss": 2.5305,
+   "val_selection": 0.7367,
+   "ava.ava_srcc": 0.6664,
+   "ava.ava_plcc": 0.676,
+   "ava.ava_binary_acc": 0.7911,
+   "ava.ava_pair_acc_pref": 0.8311,
+   "tadall.portrait_tad_portrait_srcc": 0.5666,
+   "tadall.tad_tad_score_srcc": 0.4632,
+   "tadall.light_acc": 0.8736,
+   "aadb.aadb_score_srcc": 0.6792,
+   "aadb.aadb_RuleOfThirds_srcc": 0.2559,
+   "aadb.aadb_BalacingElements_srcc": 0.2538,
+   "aadb.aadb_Symmetry_srcc": 0.2089,
+   "aadb.aadb_Repetition_srcc": 0.2916,
+   "aadb.aadb_Object_srcc": 0.6894,
+   "aadb.aadb_DoF_srcc": 0.4298,
+   "aadb.aadb_ColorHarmony_srcc": 0.4315,
+   "aadb.aadb_VividColor_srcc": 0.6507,
+   "aadb.aadb_Content_srcc": 0.582,
+   "aadb.aadb_Light_srcc": 0.4925,
+   "aadb.aadb_MotionBlur_srcc": 0.1208,
+   "koniq.koniq_mos_srcc": 0.8132,
+   "spaq.spaq_MOS_srcc": 0.8839,
+   "spaq.spaq_Brightness_srcc": 0.7802,
+   "spaq.spaq_Colorfulness_srcc": 0.7699,
+   "spaq.spaq_Contrast_srcc": 0.7813,
+   "spaq.spaq_Noisiness_srcc": 0.8133,
+   "spaq.spaq_Sharpness_srcc": 0.8826,
+   "spaq.light_acc": 0.963,
+   "scene.scene_acc": 0.8059,
+   "scene.scene_macro_recall": 0.7918,
+   "eyes.eyes_acc": 0.9984
+  },
+  {
+   "epoch": 6,
+   "loss": 2.4219,
+   "val_selection": 0.7368,
+   "ava.ava_srcc": 0.667,
+   "ava.ava_plcc": 0.6774,
+   "ava.ava_binary_acc": 0.7906,
+   "ava.ava_pair_acc_pref": 0.834,
+   "tadall.portrait_tad_portrait_srcc": 0.5491,
+   "tadall.tad_tad_score_srcc": 0.4596,
+   "tadall.light_acc": 0.8719,
+   "aadb.aadb_score_srcc": 0.6829,
+   "aadb.aadb_RuleOfThirds_srcc": 0.2751,
+   "aadb.aadb_BalacingElements_srcc": 0.2432,
+   "aadb.aadb_Symmetry_srcc": 0.2188,
+   "aadb.aadb_Repetition_srcc": 0.2578,
+   "aadb.aadb_Object_srcc": 0.7004,
+   "aadb.aadb_DoF_srcc": 0.436,
+   "aadb.aadb_ColorHarmony_srcc": 0.4373,
+   "aadb.aadb_VividColor_srcc": 0.6562,
+   "aadb.aadb_Content_srcc": 0.5872,
+   "aadb.aadb_Light_srcc": 0.4991,
+   "aadb.aadb_MotionBlur_srcc": 0.0835,
+   "koniq.koniq_mos_srcc": 0.8111,
+   "spaq.spaq_MOS_srcc": 0.8842,
+   "spaq.spaq_Brightness_srcc": 0.7763,
+   "spaq.spaq_Colorfulness_srcc": 0.767,
+   "spaq.spaq_Contrast_srcc": 0.7778,
+   "spaq.spaq_Noisiness_srcc": 0.8128,
+   "spaq.spaq_Sharpness_srcc": 0.8822,
+   "spaq.light_acc": 0.9815,
+   "scene.scene_acc": 0.8026,
+   "scene.scene_macro_recall": 0.7935,
+   "eyes.eyes_acc": 0.9975
+  },
+  {
+   "epoch": 7,
+   "loss": 2.3346,
+   "val_selection": 0.7369,
+   "ava.ava_srcc": 0.6687,
+   "ava.ava_plcc": 0.6784,
+   "ava.ava_binary_acc": 0.7939,
+   "ava.ava_pair_acc_pref": 0.8345,
+   "tadall.portrait_tad_portrait_srcc": 0.5568,
+   "tadall.tad_tad_score_srcc": 0.4588,
+   "tadall.light_acc": 0.8753,
+   "aadb.aadb_score_srcc": 0.6856,
+   "aadb.aadb_RuleOfThirds_srcc": 0.2627,
+   "aadb.aadb_BalacingElements_srcc": 0.2474,
+   "aadb.aadb_Symmetry_srcc": 0.2283,
+   "aadb.aadb_Repetition_srcc": 0.2496,
+   "aadb.aadb_Object_srcc": 0.6969,
+   "aadb.aadb_DoF_srcc": 0.4457,
+   "aadb.aadb_ColorHarmony_srcc": 0.428,
+   "aadb.aadb_VividColor_srcc": 0.6487,
+   "aadb.aadb_Content_srcc": 0.5888,
+   "aadb.aadb_Light_srcc": 0.4931,
+   "aadb.aadb_MotionBlur_srcc": 0.0813,
+   "koniq.koniq_mos_srcc": 0.8096,
+   "spaq.spaq_MOS_srcc": 0.8857,
+   "spaq.spaq_Brightness_srcc": 0.78,
+   "spaq.spaq_Colorfulness_srcc": 0.7677,
+   "spaq.spaq_Contrast_srcc": 0.7818,
+   "spaq.spaq_Noisiness_srcc": 0.8151,
+   "spaq.spaq_Sharpness_srcc": 0.883,
+   "spaq.light_acc": 0.963,
+   "scene.scene_acc": 0.8059,
+   "scene.scene_macro_recall": 0.797,
+   "eyes.eyes_acc": 0.9975
+  },
+  {
+   "epoch": 8,
+   "loss": 2.2942,
+   "val_selection": 0.7365,
+   "ava.ava_srcc": 0.6691,
+   "ava.ava_plcc": 0.6794,
+   "ava.ava_binary_acc": 0.793,
+   "ava.ava_pair_acc_pref": 0.8364,
+   "tadall.portrait_tad_portrait_srcc": 0.5593,
+   "tadall.tad_tad_score_srcc": 0.4592,
+   "tadall.light_acc": 0.8703,
+   "aadb.aadb_score_srcc": 0.68,
+   "aadb.aadb_RuleOfThirds_srcc": 0.254,
+   "aadb.aadb_BalacingElements_srcc": 0.2377,
+   "aadb.aadb_Symmetry_srcc": 0.2321,
+   "aadb.aadb_Repetition_srcc": 0.2524,
+   "aadb.aadb_Object_srcc": 0.6973,
+   "aadb.aadb_DoF_srcc": 0.4456,
+   "aadb.aadb_ColorHarmony_srcc": 0.4255,
+   "aadb.aadb_VividColor_srcc": 0.6513,
+   "aadb.aadb_Content_srcc": 0.5829,
+   "aadb.aadb_Light_srcc": 0.4954,
+   "aadb.aadb_MotionBlur_srcc": 0.0921,
+   "koniq.koniq_mos_srcc": 0.8132,
+   "spaq.spaq_MOS_srcc": 0.8851,
+   "spaq.spaq_Brightness_srcc": 0.7795,
+   "spaq.spaq_Colorfulness_srcc": 0.7666,
+   "spaq.spaq_Contrast_srcc": 0.7791,
+   "spaq.spaq_Noisiness_srcc": 0.8137,
+   "spaq.spaq_Sharpness_srcc": 0.8835,
+   "spaq.light_acc": 0.963,
+   "scene.scene_acc": 0.8063,
+   "scene.scene_macro_recall": 0.7968,
+   "eyes.eyes_acc": 0.9975
+  },
+  {
+   "epoch": 9,
+   "loss": 2.2753,
+   "val_selection": 0.7362,
+   "ava.ava_srcc": 0.6693,
+   "ava.ava_plcc": 0.6794,
+   "ava.ava_binary_acc": 0.7932,
+   "ava.ava_pair_acc_pref": 0.8368,
+   "tadall.portrait_tad_portrait_srcc": 0.5596,
+   "tadall.tad_tad_score_srcc": 0.4595,
+   "tadall.light_acc": 0.8677,
+   "aadb.aadb_score_srcc": 0.6803,
+   "aadb.aadb_RuleOfThirds_srcc": 0.255,
+   "aadb.aadb_BalacingElements_srcc": 0.2376,
+   "aadb.aadb_Symmetry_srcc": 0.2309,
+   "aadb.aadb_Repetition_srcc": 0.2527,
+   "aadb.aadb_Object_srcc": 0.6972,
+   "aadb.aadb_DoF_srcc": 0.446,
+   "aadb.aadb_ColorHarmony_srcc": 0.4255,
+   "aadb.aadb_VividColor_srcc": 0.6512,
+   "aadb.aadb_Content_srcc": 0.5833,
+   "aadb.aadb_Light_srcc": 0.4953,
+   "aadb.aadb_MotionBlur_srcc": 0.094,
+   "koniq.koniq_mos_srcc": 0.8127,
+   "spaq.spaq_MOS_srcc": 0.8852,
+   "spaq.spaq_Brightness_srcc": 0.7791,
+   "spaq.spaq_Colorfulness_srcc": 0.7662,
+   "spaq.spaq_Contrast_srcc": 0.7793,
+   "spaq.spaq_Noisiness_srcc": 0.8138,
+   "spaq.spaq_Sharpness_srcc": 0.8833,
+   "spaq.light_acc": 0.963,
+   "scene.scene_acc": 0.8048,
+   "scene.scene_macro_recall": 0.7958,
+   "eyes.eyes_acc": 0.9975
+  }
+ ],
+ "judge_aes_history": [
+  {
+   "epoch": 0,
+   "loss": 1.7286,
+   "val_selection": 0.5976,
+   "ava.ava_srcc": 0.637,
+   "ava.ava_plcc": 0.6457,
+   "ava.ava_binary_acc": 0.7778,
+   "ava.ava_pair_acc_pref": 0.815,
+   "tadall.portrait_tad_portrait_srcc": 0.4681,
+   "tadall.tad_tad_score_srcc": 0.4203,
+   "tadall.light_acc": 0.8256
+  },
+  {
+   "epoch": 1,
+   "loss": 1.4163,
+   "val_selection": 0.6247,
+   "ava.ava_srcc": 0.6523,
+   "ava.ava_plcc": 0.6605,
+   "ava.ava_binary_acc": 0.7837,
+   "ava.ava_pair_acc_pref": 0.8254,
+   "tadall.portrait_tad_portrait_srcc": 0.518,
+   "tadall.tad_tad_score_srcc": 0.4397,
+   "tadall.light_acc": 0.861
+  },
+  {
+   "epoch": 2,
+   "loss": 1.2803,
+   "val_selection": 0.6258,
+   "ava.ava_srcc": 0.6533,
+   "ava.ava_plcc": 0.6621,
+   "ava.ava_binary_acc": 0.7857,
+   "ava.ava_pair_acc_pref": 0.8295,
+   "tadall.portrait_tad_portrait_srcc": 0.5227,
+   "tadall.tad_tad_score_srcc": 0.4473,
+   "tadall.light_acc": 0.8526
+  },
+  {
+   "epoch": 3,
+   "loss": 1.1819,
+   "val_selection": 0.6275,
+   "ava.ava_srcc": 0.6617,
+   "ava.ava_plcc": 0.6701,
+   "ava.ava_binary_acc": 0.7915,
+   "ava.ava_pair_acc_pref": 0.8304,
+   "tadall.portrait_tad_portrait_srcc": 0.5204,
+   "tadall.tad_tad_score_srcc": 0.4454,
+   "tadall.light_acc": 0.8484
+  },
+  {
+   "epoch": 4,
+   "loss": 1.1045,
+   "val_selection": 0.6351,
+   "ava.ava_srcc": 0.661,
+   "ava.ava_plcc": 0.6702,
+   "ava.ava_binary_acc": 0.7913,
+   "ava.ava_pair_acc_pref": 0.8318,
+   "tadall.portrait_tad_portrait_srcc": 0.5493,
+   "tadall.tad_tad_score_srcc": 0.449,
+   "tadall.light_acc": 0.8551
+  },
+  {
+   "epoch": 5,
+   "loss": 1.0179,
+   "val_selection": 0.6321,
+   "ava.ava_srcc": 0.6685,
+   "ava.ava_plcc": 0.6776,
+   "ava.ava_binary_acc": 0.7946,
+   "ava.ava_pair_acc_pref": 0.8374,
+   "tadall.portrait_tad_portrait_srcc": 0.5547,
+   "tadall.tad_tad_score_srcc": 0.4156,
+   "tadall.light_acc": 0.8534
+  },
+  {
+   "epoch": 6,
+   "loss": 0.9484,
+   "val_selection": 0.6344,
+   "ava.ava_srcc": 0.6699,
+   "ava.ava_plcc": 0.68,
+   "ava.ava_binary_acc": 0.793,
+   "ava.ava_pair_acc_pref": 0.8362,
+   "tadall.portrait_tad_portrait_srcc": 0.5567,
+   "tadall.tad_tad_score_srcc": 0.408,
+   "tadall.light_acc": 0.8677
+  },
+  {
+   "epoch": 7,
+   "loss": 0.8962,
+   "val_selection": 0.6355,
+   "ava.ava_srcc": 0.6735,
+   "ava.ava_plcc": 0.6833,
+   "ava.ava_binary_acc": 0.795,
+   "ava.ava_pair_acc_pref": 0.8373,
+   "tadall.portrait_tad_portrait_srcc": 0.5461,
+   "tadall.tad_tad_score_srcc": 0.4084,
+   "tadall.light_acc": 0.8762
+  },
+  {
+   "epoch": 8,
+   "loss": 0.8607,
+   "val_selection": 0.6355,
+   "ava.ava_srcc": 0.6746,
+   "ava.ava_plcc": 0.6846,
+   "ava.ava_binary_acc": 0.7961,
+   "ava.ava_pair_acc_pref": 0.838,
+   "tadall.portrait_tad_portrait_srcc": 0.5581,
+   "tadall.tad_tad_score_srcc": 0.4041,
+   "tadall.light_acc": 0.866
+  },
+  {
+   "epoch": 9,
+   "loss": 0.8535,
+   "val_selection": 0.6367,
+   "ava.ava_srcc": 0.6748,
+   "ava.ava_plcc": 0.6848,
+   "ava.ava_binary_acc": 0.7975,
+   "ava.ava_pair_acc_pref": 0.8386,
+   "tadall.portrait_tad_portrait_srcc": 0.5601,
+   "tadall.tad_tad_score_srcc": 0.4077,
+   "tadall.light_acc": 0.866
+  }
+ ]
+}

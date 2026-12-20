@@ -1,0 +1,194 @@
+{
+ "models": [
+  "judge_head.pt",
+  "judge_aes_head.pt"
+ ],
+ "weights": {
+  "scene": [
+   0.75,
+   0.25,
+   0.0
+  ],
+  "dist": [
+   0.0,
+   0.5,
+   0.5
+  ],
+  "pref": [
+   0.0,
+   0.5,
+   0.5
+  ],
+  "aadb": [
+   0.5,
+   0.5,
+   0.0
+  ],
+  "spaq": [
+   0.5,
+   0.5,
+   0.0
+  ],
+  "koniq": [
+   0.5,
+   0.5,
+   0.0
+  ],
+  "portrait": [
+   0.25,
+   0.25,
+   0.5
+  ],
+  "light": [
+   0.75,
+   0.25,
+   0.0
+  ],
+  "eyes": [
+   1.0,
+   0.0,
+   0.0
+  ]
+ },
+ "report": {
+  "scene": {
+   "sources": [
+    "scene"
+   ],
+   "weights": {
+    "old": 0.75,
+    "judge": 0.25,
+    "judge_aes": 0.0
+   },
+   "test_blend": 0.8118,
+   "test_each": {
+    "old": 0.7917,
+    "judge": 0.7875
+   }
+  },
+  "dist": {
+   "sources": [
+    "ava"
+   ],
+   "weights": {
+    "old": 0.0,
+    "judge": 0.5,
+    "judge_aes": 0.5
+   },
+   "test_blend": 0.683,
+   "test_each": {
+    "old": 0.6437,
+    "judge": 0.6709,
+    "judge_aes": 0.6773
+   }
+  },
+  "pref": {
+   "sources": [
+    "ava"
+   ],
+   "weights": {
+    "old": 0.0,
+    "judge": 0.5,
+    "judge_aes": 0.5
+   },
+   "test_blend": 0.6829,
+   "test_each": {
+    "old": 0.6434,
+    "judge": 0.6706,
+    "judge_aes": 0.6767
+   }
+  },
+  "aadb": {
+   "sources": [
+    "aadb"
+   ],
+   "weights": {
+    "old": 0.5,
+    "judge": 0.5,
+    "judge_aes": 0.0
+   },
+   "test_blend": 0.4171,
+   "test_each": {
+    "old": 0.4082,
+    "judge": 0.402
+   }
+  },
+  "spaq": {
+   "sources": [
+    "spaq"
+   ],
+   "weights": {
+    "old": 0.5,
+    "judge": 0.5,
+    "judge_aes": 0.0
+   },
+   "test_blend": 0.8263,
+   "test_each": {
+    "old": 0.8122,
+    "judge": 0.816
+   }
+  },
+  "koniq": {
+   "sources": [
+    "koniq"
+   ],
+   "weights": {
+    "old": 0.5,
+    "judge": 0.5,
+    "judge_aes": 0.0
+   },
+   "test_blend": 0.8383,
+   "test_each": {
+    "old": 0.8237,
+    "judge": 0.8206
+   }
+  },
+  "portrait": {
+   "sources": [
+    "tadall"
+   ],
+   "weights": {
+    "old": 0.25,
+    "judge": 0.25,
+    "judge_aes": 0.5
+   },
+   "test_blend": 0.5725,
+   "test_each": {
+    "old": 0.5576,
+    "judge": 0.5297,
+    "judge_aes": 0.5393
+   }
+  },
+  "light": {
+   "sources": [
+    "tadall",
+    "spaq"
+   ],
+   "weights": {
+    "old": 0.75,
+    "judge": 0.25,
+    "judge_aes": 0.0
+   },
+   "test_blend": 0.9286,
+   "test_each": {
+    "old": 0.9178,
+    "judge": 0.9242
+   }
+  },
+  "eyes": {
+   "sources": [
+    "eyes"
+   ],
+   "weights": {
+    "old": 1.0,
+    "judge": 0.0,
+    "judge_aes": 0.0
+   },
+   "test_blend": 1.0,
+   "test_each": {
+    "old": 1.0,
+    "judge": 1.0
+   }
+  }
+ }
+}
