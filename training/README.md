@@ -1,6 +1,6 @@
-# 训练：场景模型与审美模型
+# 训练：场景、审美、构图、光线、人像、深度模型
 
-本目录只包含代码。数据、GPU 训练和模型文件需要你自己准备、运行；本仓库里没有已训练好的模型。
+第 1、2 节是 GPU 完整微调流程（数据要自己准备）；第 3、4 节是用 Hugging Face 数据在 CPU 上只训练输出头的快速路径，`models/heads/vision_heads.pt` 就是第 4 节训练出来的、App 实际使用的版本。
 
 ```
 pip install -r requirements.txt
@@ -44,7 +44,7 @@ python -m aesthetic.export_aesthetic --checkpoint runs/aesthetic/best.pt --out L
 
 ## 3. 快速路径：Hugging Face 数据加 CPU 训练（`hf/`）
 
-不需要 GPU：冻结预训练骨干网络，只训练输出头，在 4 核 CPU 上几十分钟就能跑完。效果不如第 1、2 节的完整微调，但能马上得到可用的 Core ML 模型。`training/models/heads/` 里的输出头就是这样训练出来的；luma-macos 工作流用它们导出 Core ML 模型并与 PyTorch 核对。
+不需要 GPU：冻结预训练骨干网络，只训练输出头，在 4 核 CPU 上几十分钟就能跑完。效果不如第 1、2 节的完整微调，但能马上得到可用的 Core ML 模型。本节是第一版（独立的 LumaScene、LumaAesthetic 两个模型），已被第 4 节的 LumaVision 取代；这里的场景、审美数据第 4 节继续使用。
 
 | 用途 | Hugging Face 数据集 | 用量 |
 | --- | --- | --- |
@@ -69,11 +69,41 @@ python -m hf.coreml_check reference --scene-head runs/scene_head/head.pt \
 
 - 骨干网络：场景用 `convnext_nano.in12k_ft_in1k`（适合取景时实时运行）；审美用 `vit_base_patch32_clip_224.openai`（CLIP 特征对审美判断效果好，只在拍摄后运行）。
 - “人工偏好”的来源是 AVA 的票数：对每一对图片，用两张图的均分差除以标准误，得到“众人更喜欢 A”的概率，作为 Bradley–Terry 的软标签；票数分不出高下的图片对权重很小。没有用 AI 生成图的偏好数据集，因为它们不是照片。
-- **sunset（日落）没有训练数据**：Hugging Face 上找不到合适的照片集。模型不输出这一类，App 端继续用光度规则（金色光比例）判断。
+- 第一版 **sunset（日落）没有训练数据**；第 4 节用 TAD66K 的 sunset 主题补上了。
 - 导出时会核对：导出模型与训练时的计算路径输出一致；macOS CI 会运行 Core ML 预测，与 PyTorch 参考输出比对（`hf/coreml_check.py`）。
 - 量化：默认场景用 8 位线性量化（14 MB），审美用 8 位调色板（84 MB）。CI 比较过 6 位：审美分偏差达 0.5，场景结果出现翻转，所以没有采用。
-- 测试结果：场景模型测试集宏平均召回率 0.775（Places365 等数据，sunset 无数据）；审美模型 AVA 验证集 SRCC 0.648、PLCC 0.659，众人能分出高下的图片对判断正确率 0.82。详见 `models/*.metrics.json`。
+- 测试结果：场景模型测试集宏平均召回率 0.775（Places365 等数据，sunset 无数据）；审美模型 AVA 验证集 SRCC 0.648、PLCC 0.659，众人能分出高下的图片对判断正确率 0.82。
 - 许可：Places365、AVA、Food-101、COCO、RVL-CDIP 都是研究用途数据集，商用前必须换成有授权的数据重新训练。
+
+## 4. LumaVision 与 LumaDepth：六个模型（当前版本）
+
+场景、审美、构图、光线、人像五个模型共用一个冻结的 CLIP ViT-B/32（`vit_base_patch32_clip_224.openai`，整幅画面等比缩放加黑边到 224），每个模型是一个小输出头（LayerNorm → 768→256 → GELU → Dropout → 输出），导出成一个 Core ML 模型 `LumaVision`：取景器里一次推理就得到全部结果。深度单独用预训练的 Depth Anything V2 Small（`LumaDepth`）：在 CPU 上重新训练只会更差，所以没有训练。
+
+| 模型 | 数据（Hugging Face） | 标签 | 测试集结果 |
+| --- | --- | --- | --- |
+| 场景（18 类） | 第 3 节的场景数据 + `Shuai1995/TAD66K…` 的 sunset 主题 | `SceneKind` | 宏平均召回率 0.803，准确率 0.840；日落 1.00、宠物 1.00、文档 1.00、夜景城市 0.42、湖泊倒影 0.65 |
+| 审美 | AVA（第 3 节） | 评分分布 + 由票数推出的偏好对 | SRCC 0.648，偏好对正确率 0.82 |
+| 构图 | `Iceclear/AADB`（10k 张，11 个属性 + 总分）；`chitradrishti/GAIC`（每张图最多 24 个打分裁切，共 29,664 个） | AADB 三分法、平衡、对称、重复、主体、景深等；GAIC 裁切分，训练时加同图内的成对排序损失 | AADB 总分 SRCC 0.666，主体 0.68，景深 0.44，三分法 0.22；GAIC 同图排序 SRCC 0.45，预测最佳裁切在真实前 5 的比例 0.48，所选裁切分数为最佳的 78% |
+| 光线 | `chaofengc/IQA-PyTorch-Datasets` 的 SPAQ（11,125 张手机照片）、`xyliu6/koniq10k-1024x768`（10,073 张）；TAD66K 的夜景、日落、阳光、阴天、灯光、日间主题 | SPAQ 质量、亮度、色彩、对比、噪点、清晰度；KonIQ 质量；6 种光线条件 | SPAQ 质量 SRCC 0.879（亮度 0.78、噪点 0.79、清晰度 0.87）；KonIQ SRCC 0.824、PLCC 0.841；光线条件准确率 0.889（阳光 0.68 最低） |
+| 人像 | TAD66K 的 portrait、people、family 主题（16,604 张，带主题内审美分）；`MichalMlodawski/closed-open-eyes`（12,000 张 AI 生成人脸，ODC-BY） | 人像审美分；睁眼/闭眼（裁出眼部，模拟 App 的人脸框） | 人像 SRCC 0.558；睁眼在合成测试集上 1.00（真实照片会更难） |
+| 深度 | `depth-anything/Depth-Anything-V2-Small-hf`（Apache-2.0） | — | 未训练；导出时把位置编码固定为 518×392，与 PyTorch 原模型最大差 2.4e-7 |
+
+```
+python -m hf.download_vision --out /data/luma             # AADB、GAIC、TAD66K（只取需要的主题）、KonIQ、SPAQ（边下边缩到 768 px）、睁眼、深度权重
+# --data 同时放第 3 节 download_hf 的数据（场景用）；feats/ 里还要有第 3 节的 aesthetic.npz
+for s in scene aadb gaic koniq spaq tad eyes; do python -m hf.vision_feats $s --data /data/luma --out /data/luma/feats/clip_$s.npz; done
+python -m hf.train_vision --feats /data/luma/feats --out runs/vision --aesthetic runs/aesthetic_head/head.pt
+python -m hf.export_vision --heads runs/vision/vision_heads.pt --out models/LumaVision.mlpackage --compress pal8
+python -m hf.export_depth --out models/LumaDepth.mlpackage --compress int8
+python -m hf.coreml_check reference --vision-heads runs/vision/vision_heads.pt \
+    --depth depth-anything/Depth-Anything-V2-Small-hf --out models/reference.json
+```
+
+- 训练集、验证集、测试集：AADB、GAIC、KonIQ、TAD66K 用官方划分（GAIC 训练集再按图片哈希分出 12% 做验证）；SPAQ 的 ratio802 划分只有训练、验证两部分，验证部分（20%）当测试集用，训练集再留 10% 做验证；其余按 key 哈希划分。每个输出头在验证集上选最好的一轮，最后只在测试集上评一次。完整结果在 `models/LumaVision.metrics.json`。
+- 回归目标按训练集标准化（标准分），所以各输出头可以直接加权融合；融合公式见 `LumaApple/LumaModelRunners.swift` 的 `fusedZ`。
+- 4 核 CPU 上：提取特征约 2 小时（12 万多张图），训练全部输出头约 1.5 分钟。
+- **局限**：骨干网络冻结，构图模型拿不到“裁切框在原图哪里”的信息，同图裁切排序偏弱；人像审美分来自 TAD66K 众包评分，不是专业摄影师；睁眼数据是合成人脸。要接近专业水平，需要有授权的专业作品集、专家评分和 App 内的真实选择，在 GPU 上做完整微调。
+- 许可：AADB、GAIC、TAD66K、SPAQ 是研究数据集；KonIQ-10k 为 CC BY 4.0；closed-open-eyes 为 ODC-BY；Depth Anything V2 Small 为 Apache-2.0。商用前要逐一核对，换成有授权的数据重新训练。
 
 ## 数据格式
 

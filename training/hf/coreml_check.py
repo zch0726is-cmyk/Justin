@@ -44,16 +44,41 @@ def images():
     return out
 
 
-def reference(scene_head: Path, aesthetic_head: Path, out: Path) -> None:
+def _tensor(ims):
+    import torch
+    return torch.stack([torch.from_numpy(np.asarray(im, np.float32).transpose(2, 0, 1) / 255.0) for im in ims])
+
+
+def reference(scene_head: Path | None, aesthetic_head: Path | None, out: Path,
+              vision_heads: Path | None = None, depth: str | None = None) -> None:
     import torch
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from hf.export_models import build
     from luma_train.taxonomy import SCENE_CLASSES
 
-    x = torch.stack([torch.from_numpy(np.asarray(im, np.float32).transpose(2, 0, 1) / 255.0)
-                     for im in images()])
-    ref = {}
+    x = _tensor(images())
+    ref = json.loads(out.read_text()) if out.exists() else {}
+    if vision_heads:
+        from hf.export_vision import OUTPUTS, build as build_vision
+        model = build_vision(vision_heads)[0]
+        with torch.no_grad():
+            outs = [t.numpy() for t in model(x)]
+        ref["vision"] = {o: v.round(5).tolist() for o, v in zip(OUTPUTS, outs)}
+        ref["vision"]["scene_classes"] = list(SCENE_CLASSES)
+    if depth:
+        from hf.export_depth import H, W, build as build_depth
+        model = build_depth(depth)
+        dims = [im.resize((W, H)) for im in images()[:4]]
+        with torch.no_grad():
+            d = model(_tensor(dims)).numpy()
+        # 1/4 resolution keeps the JSON small; compare at the same resolution.
+        ref["depth"] = {"disparity_q": d[:, ::4, ::4].round(4).tolist()}
+    if not (scene_head and aesthetic_head):
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(ref))
+        print(f"wrote {out}")
+        return
+    from hf.export_models import build
     model = build("scene", scene_head)[0]
     with torch.no_grad():
         probs = model(x).numpy()
@@ -74,6 +99,15 @@ def verify(models: Path, reference_path: Path | None = None) -> int:
     ref = json.loads((reference_path or models / "reference.json").read_text())
     ims = images()
     failures = []
+
+    if (models / "LumaVision.mlpackage").exists() and "vision" in ref:
+        failures += verify_vision(ct, models / "LumaVision.mlpackage", ref["vision"], ims)
+    if (models / "LumaDepth.mlpackage").exists() and "depth" in ref:
+        failures += verify_depth(ct, models / "LumaDepth.mlpackage", ref["depth"], ims)
+    if not (models / "LumaScene.mlpackage").exists() or "scene" not in ref:
+        for f in failures:
+            print(f"error: {f}")
+        return 1 if failures else 0
 
     scene = ct.models.MLModel(str(models / "LumaScene.mlpackage"))
     classes = ref["scene"]["classes"]
@@ -106,19 +140,73 @@ def verify(models: Path, reference_path: Path | None = None) -> int:
     return 1 if failures else 0
 
 
+VISION_Z_TOL = 0.45      # z-score outputs (crop, AADB, SPAQ, ...)
+VISION_PROB_TOL = 0.10   # probabilities (scene, lighting class, eyes)
+DEPTH_MEAN_TOL = 0.03
+DEPTH_CORR_MIN = 0.98
+
+
+def verify_vision(ct, path: Path, ref: dict, ims) -> list[str]:
+    m = ct.models.MLModel(str(path))
+    classes = ref["scene_classes"]
+    worst: dict[str, float] = {}
+    agree = 0
+    for i, im in enumerate(ims):
+        out = m.predict({"image": im})
+        for name in ("scene", "aesthetic", "composition", "lighting", "portrait"):
+            got, want = np.ravel(out[name]).astype(np.float64), np.array(ref[name][i], np.float64)
+            worst[name] = max(worst.get(name, 0.0), float(np.abs(got - want).max()))
+            if name == "scene":
+                agree += int(got.argmax() == want.argmax())
+                print(f"  vision scene: coreml {classes[got.argmax()]} {got.max():.3f} | "
+                      f"torch {classes[want.argmax()]} {want.max():.3f}")
+            if name == "aesthetic":
+                print(f"  vision aesthetic: coreml {got[0]:.3f} | torch {want[0]:.3f}")
+    print("LumaVision: scene top-1 agreement %d/%d; max abs diff %s" % (
+        agree, len(ims), ", ".join(f"{k} {v:.3f}" for k, v in worst.items())))
+    fails = []
+    if agree < SCENE_TOP1_MIN_AGREEMENT or worst["scene"] > VISION_PROB_TOL:
+        fails.append("LumaVision scene differs from PyTorch")
+    if worst["aesthetic"] > SCORE_TOL + 0.25:  # includes the z-score column
+        fails.append("LumaVision aesthetic differs from PyTorch")
+    for name in ("composition", "lighting", "portrait"):
+        if worst[name] > VISION_Z_TOL:
+            fails.append(f"LumaVision {name} differs from PyTorch")
+    return fails
+
+
+def verify_depth(ct, path: Path, ref: dict, ims) -> list[str]:
+    import sys as _s
+    _s.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from hf.export_depth import H, W
+    m = ct.models.MLModel(str(path))
+    means, corrs = [], []
+    for im, want in zip(ims[:4], ref["disparity_q"]):
+        got = np.asarray(m.predict({"image": im.resize((W, H))})["disparity"], np.float64).reshape(H, W)[::4, ::4]
+        want = np.array(want, np.float64)
+        means.append(float(np.abs(got - want).mean()))
+        corrs.append(float(np.corrcoef(got.ravel(), want.ravel())[0, 1]))
+    print(f"LumaDepth: mean abs diff max {max(means):.4f}, min correlation {min(corrs):.4f}")
+    if max(means) > DEPTH_MEAN_TOL or min(corrs) < DEPTH_CORR_MIN:
+        return ["LumaDepth differs from PyTorch"]
+    return []
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("reference")
-    r.add_argument("--scene-head", type=Path, required=True)
-    r.add_argument("--aesthetic-head", type=Path, required=True)
+    r.add_argument("--scene-head", type=Path)
+    r.add_argument("--aesthetic-head", type=Path)
+    r.add_argument("--vision-heads", type=Path)
+    r.add_argument("--depth", help="Depth Anything V2 Small weights (HF id or directory)")
     r.add_argument("--out", type=Path, required=True)
     v = sub.add_parser("verify")
     v.add_argument("--models", type=Path, required=True)
     v.add_argument("--reference", type=Path, help="default: <models>/reference.json")
     args = ap.parse_args(argv)
     if args.cmd == "reference":
-        reference(args.scene_head, args.aesthetic_head, args.out)
+        reference(args.scene_head, args.aesthetic_head, args.out, args.vision_heads, args.depth)
         return 0
     return verify(args.models, args.reference)
 

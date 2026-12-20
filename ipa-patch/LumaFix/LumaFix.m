@@ -8,9 +8,10 @@
 //      words; -[VNClassifyImageRequest results] drops the labels of the losing
 //      keyword group (scenery / food / city) so a weak "plant" can no longer
 //      beat a strong "food" just because scenery is checked first.
-//      If the app bundle contains LumaScene.mlmodelc (training/hf), it runs
-//      alongside the app's classification request and decides the group when
-//      it is confident; e.g. an indoor frame keeps no scenery keywords at all.
+//      If the app bundle contains LumaVision.mlmodelc (training/hf), its scene
+//      head decides the group when it is confident; e.g. an indoor frame keeps
+//      no scenery keywords at all. The other models (aesthetic, composition,
+//      lighting, portrait, depth) and their scheduling are in LumaModels.m.
 //   2. Capture       plain -[AVCapturePhotoSettings init] and the RAW+processed
 //      constructor use HEVC instead of JPEG (10-bit, P3, HDR gain map from the
 //      camera pipeline; "keep original" saves that file untouched).
@@ -33,27 +34,29 @@
 #import <os/log.h>
 
 #include "LumaLabels.h"
+#import "LumaFixCommon.h"
+#import "LumaModels.h"
 
 #if __has_feature(objc_arc)
 #error "LumaFix.m must be compiled with -fno-objc-arc"
 #endif
 
-static os_log_t gLog;
+os_log_t gLumaLog;
+#define gLog gLumaLog
 static const struct mach_header *gAppHeader;
 
 /// True when the hooked method was called from the main executable, so
 /// Apple's own internal calls are left alone. `objc_msgSend` tail-calls the
 /// IMP, so the return address is the app's call site.
-static BOOL CalledFromApp(const void *returnAddress) {
+BOOL LumaCalledFromApp(const void *returnAddress) {
     Dl_info info;
     if (!gAppHeader || !dladdr(returnAddress, &info)) return NO;
     return info.dli_fbase == (void *)gAppHeader;
 }
-#define FROM_APP CalledFromApp(__builtin_return_address(0))
 
 /// Replaces `sel` on exactly `cls` (adding an override when the method is
 /// inherited) and returns the implementation to call through to.
-static IMP Hook(Class cls, SEL sel, IMP replacement) {
+IMP LumaHook(Class cls, SEL sel, IMP replacement) {
     if (!cls) return NULL;
     Method m = class_getInstanceMethod(cls, sel);
     if (!m) {
@@ -93,70 +96,34 @@ static NSString *Luma_identifier(id self, SEL _cmd) {
     return [NSString stringWithUTF8String:canonical] ?: original;
 }
 
-// ---- trained scene model (optional)
+// ---- trained scene model (LumaVision scene head, see LumaModels.m)
 
-static VNCoreMLModel *gSceneModel;
 static IMP gPerform;
-static const void *kModelResultsKey = &kModelResultsKey;
 static const double kModelConfident = 0.6;
 
-static VNCoreMLModel *SceneModel(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSURL *url = [[NSBundle mainBundle] URLForResource:@"LumaScene" withExtension:@"mlmodelc"];
-        if (!url) return;
-        MLModelConfiguration *config = [[[MLModelConfiguration alloc] init] autorelease];
-        NSError *error = nil;
-        MLModel *ml = [MLModel modelWithContentsOfURL:url configuration:config error:&error];
-        VNCoreMLModel *vn = ml ? [VNCoreMLModel modelForMLModel:ml error:&error] : nil;
-        if (vn) gSceneModel = [vn retain];
-        else os_log_error(gLog, "LumaFix: LumaScene failed to load: %{public}@", error);
-    });
-    return gSceneModel;
-}
+/// luma_train.taxonomy.SCENE_CLASSES index -> the 0.12 keyword group.
+static const LumaCategory kSceneGroup[18] = {
+    LUMA_CAT_NONE,    LUMA_CAT_NONE,    LUMA_CAT_FOOD,    LUMA_CAT_CITY,    LUMA_CAT_CITY,    LUMA_CAT_CITY,
+    LUMA_CAT_SCENERY, LUMA_CAT_SCENERY, LUMA_CAT_SCENERY, LUMA_CAT_SCENERY, LUMA_CAT_SCENERY, LUMA_CAT_SCENERY,
+    LUMA_CAT_SCENERY, LUMA_CAT_SCENERY, LUMA_CAT_NONE,    LUMA_CAT_NONE,    LUMA_CAT_NONE,    LUMA_CAT_NONE,
+};  // portrait group food architecture street nightCity mountain coast lakeReflection forest snow sunset
+    // sky flower pet indoor document general
 
-/// SceneKind raw value -> the 0.12 keyword group it belongs to.
-static LumaCategory ModelGroup(NSString *scene) {
-    static NSDictionary<NSString *, NSNumber *> *map;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        map = [@{
-            @"coast" : @(LUMA_CAT_SCENERY), @"mountain" : @(LUMA_CAT_SCENERY),
-            @"lakeReflection" : @(LUMA_CAT_SCENERY), @"forest" : @(LUMA_CAT_SCENERY),
-            @"snow" : @(LUMA_CAT_SCENERY), @"sky" : @(LUMA_CAT_SCENERY), @"flower" : @(LUMA_CAT_SCENERY),
-            @"sunset" : @(LUMA_CAT_SCENERY), @"food" : @(LUMA_CAT_FOOD),
-            @"architecture" : @(LUMA_CAT_CITY), @"street" : @(LUMA_CAT_CITY), @"nightCity" : @(LUMA_CAT_CITY),
-        } retain];
-    });
-    return (LumaCategory)[map[scene] intValue];  // portrait, group, pet, indoor, document, general -> none
-}
-
-/// Runs LumaScene in the same Vision pass as the app's classification and
-/// keeps its observations on the classification request.
+/// One Vision pass for the app's requests plus whatever model work is due.
 static BOOL Luma_perform(id self, SEL _cmd, NSArray *requests, NSError **error) {
     typedef BOOL (*Fn)(id, SEL, NSArray *, NSError **);
-    VNClassifyImageRequest *classify = nil;
-    if (FROM_APP && SceneModel()) {
-        for (id r in requests)
-            if ([r isKindOfClass:[VNClassifyImageRequest class]]) classify = r;
-    }
-    if (!classify) return ((Fn)gPerform)(self, _cmd, requests, error);
-    VNCoreMLRequest *model = [[[VNCoreMLRequest alloc] initWithModel:gSceneModel] autorelease];
-    model.imageCropAndScaleOption = VNImageCropAndScaleOptionCenterCrop;
-    BOOL ok = ((Fn)gPerform)(self, _cmd, [requests arrayByAddingObject:model], error);
-    objc_setAssociatedObject(classify, kModelResultsKey, model.results, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    return ok;
+    if (!FROM_APP || !LMVisionBundled()) return ((Fn)gPerform)(self, _cmd, requests, error);
+    return LMPerform(self, requests, error, ^BOOL(NSArray *r, NSError **e) {
+        return ((Fn)gPerform)(self, _cmd, r, e);
+    });
 }
 
 /// Returns the group the model is confident about, or -1.
 static int ModelDecision(id classifyRequest) {
-    NSArray *obs = objc_getAssociatedObject(classifyRequest, kModelResultsKey);
-    if (obs.count == 0) return -1;
+    const float *p = LMSceneProbabilities(classifyRequest);
+    if (!p) return -1;
     double group[4] = {0, 0, 0, 0};
-    for (VNClassificationObservation *o in obs) {
-        if (![o isKindOfClass:[VNClassificationObservation class]]) return -1;
-        group[ModelGroup(OriginalIdentifier(o))] += o.confidence;
-    }
+    for (int i = 0; i < 18; i++) group[kSceneGroup[i]] += p[i];
     int best = 0;
     for (int c = 1; c <= 3; c++)
         if (group[c] > group[best]) best = c;
@@ -279,27 +246,22 @@ __attribute__((constructor)) static void LumaFixInstall(void) {
         gLog = os_log_create("com.example.LumaFix", "fix");
         gAppHeader = _dyld_get_image_header(0);
 
-        gIdentifier = Hook([VNClassificationObservation class], @selector(identifier), (IMP)Luma_identifier);
-        gResults = Hook([VNClassifyImageRequest class], @selector(results), (IMP)Luma_results);
-        gPerform = Hook([VNImageRequestHandler class], @selector(performRequests:error:), (IMP)Luma_perform);
+        gIdentifier = LumaHook([VNClassificationObservation class], @selector(identifier), (IMP)Luma_identifier);
+        gResults = LumaHook([VNClassifyImageRequest class], @selector(results), (IMP)Luma_results);
+        gPerform = LumaHook([VNImageRequestHandler class], @selector(performRequests:error:), (IMP)Luma_perform);
 
-        gSettingsInit = Hook([AVCapturePhotoSettings class], @selector(init), (IMP)Luma_settingsInit);
-        gRawSettings = Hook(object_getClass([AVCapturePhotoSettings class]),
+        gSettingsInit = LumaHook([AVCapturePhotoSettings class], @selector(init), (IMP)Luma_settingsInit);
+        gRawSettings = LumaHook(object_getClass([AVCapturePhotoSettings class]),
                             @selector(photoSettingsWithRawPixelFormatType:processedFormat:),
                             (IMP)Luma_rawSettings);
 
-        gContextInit = Hook([CIContext class], @selector(initWithOptions:), (IMP)Luma_contextInit);
-        gCreateCGImage = Hook([CIContext class], @selector(createCGImage:fromRect:format:colorSpace:),
+        gContextInit = LumaHook([CIContext class], @selector(initWithOptions:), (IMP)Luma_contextInit);
+        gCreateCGImage = LumaHook([CIContext class], @selector(createCGImage:fromRect:format:colorSpace:),
                               (IMP)Luma_createCGImage);
 
-        BOOL modelBundled = [[NSBundle mainBundle] URLForResource:@"LumaScene" withExtension:@"mlmodelc"] != nil;
-        if (modelBundled) {  // load off the main thread now, so the first frame does not wait
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                if (SceneModel()) os_log(gLog, "LumaFix: LumaScene loaded");
-            });
-        }
+        LMInstall();
         os_log(gLog, "LumaFix active: labels=%d sceneModel=%d capture=%d context=%d export=%d",
-               gIdentifier && gResults, modelBundled && gPerform != NULL, gSettingsInit && gRawSettings,
+               gIdentifier && gResults, LMVisionBundled() && gPerform != NULL, gSettingsInit && gRawSettings,
                gContextInit != NULL, gCreateCGImage != NULL);
     }
 }

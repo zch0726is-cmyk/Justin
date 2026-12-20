@@ -1,0 +1,254 @@
+{
+ "scene": {
+  "n_train": 24147,
+  "n_val": 2845,
+  "n_test": 1663,
+  "classes_without_data": [],
+  "val": {
+   "accuracy": 0.8249560632688928,
+   "macro_recall": 0.825615631238824,
+   "recall": {
+    "portrait": 0.9153846153846154,
+    "group": 0.7916666666666666,
+    "food": 0.9481865284974094,
+    "architecture": 0.85,
+    "street": 0.7547169811320755,
+    "nightCity": 0.6190476190476191,
+    "mountain": 0.6581632653061225,
+    "coast": 0.7884615384615384,
+    "lakeReflection": 0.6443298969072165,
+    "forest": 0.7623762376237624,
+    "snow": 0.9030837004405287,
+    "sunset": 1.0,
+    "sky": 0.7658227848101266,
+    "flower": 0.7807017543859649,
+    "pet": 0.981651376146789,
+    "indoor": 0.8434343434343434,
+    "document": 1.0,
+    "general": 0.8540540540540541
+   },
+   "confusable_pairs": {
+    "architecture<->sky": 0.008379888268156424,
+    "indoor<->flower": 0.0,
+    "food<->flower": 0.0,
+    "street<->architecture": 0.055825242718446605,
+    "nightCity<->sunset": 0.0,
+    "lakeReflection<->coast": 0.09203980099502487,
+    "portrait<->street": 0.0029239766081871343,
+    "portrait<->mountain": 0.0,
+    "snow<->sky": 0.005194805194805195
+   }
+  },
+  "test": {
+   "accuracy": 0.8400481058328322,
+   "macro_recall": 0.8031038130917866,
+   "recall": {
+    "portrait": 0.7230769230769231,
+    "group": 0.7027027027027027,
+    "food": 0.8804347826086957,
+    "architecture": 0.7865168539325843,
+    "street": 0.7884615384615384,
+    "nightCity": 0.4166666666666667,
+    "mountain": 0.7522935779816514,
+    "coast": 0.7272727272727273,
+    "lakeReflection": 0.6470588235294118,
+    "forest": 0.8137254901960784,
+    "snow": 0.9,
+    "sunset": 0.9965635738831615,
+    "sky": 0.7380952380952381,
+    "flower": 0.782608695652174,
+    "pet": 1.0,
+    "indoor": 0.8865979381443299,
+    "document": 1.0,
+    "general": 0.9137931034482759
+   },
+   "confusable_pairs": {
+    "architecture<->sky": 0.011560693641618497,
+    "indoor<->flower": 0.006024096385542169,
+    "food<->flower": 0.0,
+    "street<->architecture": 0.05699481865284974,
+    "nightCity<->sunset": 0.0,
+    "lakeReflection<->coast": 0.12264150943396226,
+    "portrait<->street": 0.0,
+    "portrait<->mountain": 0.0,
+    "snow<->sky": 0.012987012987012988
+   }
+  }
+ },
+ "composition": {
+  "aadb_test": {
+   "score": {
+    "srcc": 0.666,
+    "plcc": 0.677,
+    "n": 1000
+   },
+   "RuleOfThirds": {
+    "srcc": 0.22,
+    "plcc": 0.252,
+    "n": 1000
+   },
+   "BalacingElements": {
+    "srcc": 0.242,
+    "plcc": 0.297,
+    "n": 1000
+   },
+   "Symmetry": {
+    "srcc": 0.13,
+    "plcc": 0.442,
+    "n": 1000
+   },
+   "Repetition": {
+    "srcc": 0.314,
+    "plcc": 0.536,
+    "n": 1000
+   },
+   "Object": {
+    "srcc": 0.68,
+    "plcc": 0.672,
+    "n": 1000
+   },
+   "DoF": {
+    "srcc": 0.439,
+    "plcc": 0.648,
+    "n": 1000
+   },
+   "ColorHarmony": {
+    "srcc": 0.45,
+    "plcc": 0.46,
+    "n": 1000
+   },
+   "VividColor": {
+    "srcc": 0.656,
+    "plcc": 0.68,
+    "n": 1000
+   },
+   "Content": {
+    "srcc": 0.596,
+    "plcc": 0.603,
+    "n": 1000
+   },
+   "Light": {
+    "srcc": 0.451,
+    "plcc": 0.485,
+    "n": 1000
+   },
+   "MotionBlur": {
+    "srcc": 0.054,
+    "plcc": 0.161,
+    "n": 1000
+   }
+  },
+  "aadb_n": [
+   8458,
+   500,
+   1000
+  ],
+  "gaic_test": {
+   "images": 200,
+   "mean_srcc": 0.452,
+   "pred_best_in_true_top5": 0.475,
+   "pred_best_score_ratio": 0.783
+  },
+  "gaic_val": {
+   "images": 127,
+   "mean_srcc": 0.421,
+   "pred_best_in_true_top5": 0.394,
+   "pred_best_score_ratio": 0.798
+  },
+  "gaic_n": [
+   21816,
+   3048,
+   4800
+  ]
+ },
+ "lighting": {
+  "spaq_test": {
+   "MOS": {
+    "srcc": 0.879,
+    "plcc": 0.88,
+    "n": 2225
+   },
+   "Brightness": {
+    "srcc": 0.781,
+    "plcc": 0.806,
+    "n": 2225
+   },
+   "Colorfulness": {
+    "srcc": 0.771,
+    "plcc": 0.796,
+    "n": 2225
+   },
+   "Contrast": {
+    "srcc": 0.78,
+    "plcc": 0.799,
+    "n": 2225
+   },
+   "Noisiness": {
+    "srcc": 0.792,
+    "plcc": 0.789,
+    "n": 2225
+   },
+   "Sharpness": {
+    "srcc": 0.87,
+    "plcc": 0.874,
+    "n": 2225
+   }
+  },
+  "spaq_n": [
+   8010,
+   890,
+   2225
+  ],
+  "koniq_test": {
+   "mos": {
+    "srcc": 0.824,
+    "plcc": 0.841,
+    "n": 2015
+   }
+  },
+  "koniq_n": [
+   7058,
+   1000,
+   2015
+  ],
+  "light_class_test": {
+   "accuracy": 0.889,
+   "recall": {
+    "night": 0.951,
+    "golden": 0.821,
+    "sunny": 0.679,
+    "overcast": 0.901,
+    "artificial": 0.782,
+    "daylight": 0.965
+   },
+   "n": [
+    9280,
+    1187,
+    2742
+   ]
+  }
+ },
+ "portrait": {
+  "portrait_test": {
+   "tad_portrait": {
+    "srcc": 0.558,
+    "plcc": 0.565,
+    "n": 832
+   }
+  },
+  "portrait_n": [
+   2852,
+   373,
+   832
+  ],
+  "eyes_test": {
+   "accuracy": 1.0,
+   "n": [
+    10184,
+    1221,
+    595
+   ],
+   "note": "AI-generated faces (closed-open-eyes); real photos are harder"
+  }
+ }
+}

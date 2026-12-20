@@ -9,7 +9,8 @@ Steps:
      original bytes first; any mismatch aborts without writing anything.
   2. Adds LC_LOAD_WEAK_DYLIB @executable_path/Frameworks/LumaFix.dylib and
      copies the dylib in (skip with --no-dylib).
-  3. Optionally bundles a compiled LumaScene.mlmodelc (--model), which
+  3. Optionally bundles compiled Core ML models (--model, repeatable:
+     LumaVision.mlmodelc, LumaDepth.mlmodelc), which
      LumaFix runs alongside the app's own scene classification.
   4. Bumps CFBundleShortVersionString / CFBundleVersion.
 
@@ -34,6 +35,7 @@ APP = "Payload/Luma.app"
 EXECUTABLE = f"{APP}/Luma"
 DYLIB_NAME = "LumaFix.dylib"
 DYLIB_INSTALL = f"@executable_path/Frameworks/{DYLIB_NAME}"
+MODEL_NAMES = {"LumaVision.mlmodelc", "LumaDepth.mlmodelc", "LumaScene.mlmodelc"}
 TEXT_VMADDR = 0x100000000  # __TEXT maps file offset 0 here
 
 EXPECTED_VERSION = ("0.12.0", "11")
@@ -147,7 +149,7 @@ def add_weak_dylib(binary: bytearray, install_name: str) -> None:
 
 
 def patch_ipa(src: Path, out: Path, dylib: Path | None, groups: set[str] | None = None,
-              model: Path | None = None) -> dict:
+              models: list[Path] | None = None) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         with zipfile.ZipFile(src) as z:
@@ -175,11 +177,11 @@ def patch_ipa(src: Path, out: Path, dylib: Path | None, groups: set[str] | None 
             shutil.copy2(dylib, frameworks / DYLIB_NAME)
         exe.write_bytes(bytes(binary))
         exe.chmod(0o755)
-        if model is not None:
+        for model in models or []:
             if dylib is None:
                 raise PatchError("--model needs the LumaFix dylib, which is what runs it")
-            if model.name != "LumaScene.mlmodelc" or not model.is_dir():
-                raise PatchError("--model must be a compiled LumaScene.mlmodelc directory")
+            if model.name not in MODEL_NAMES or not model.is_dir():
+                raise PatchError(f"--model must be a compiled model directory: {', '.join(sorted(MODEL_NAMES))}")
             shutil.copytree(model, root / APP / model.name)
 
         info["CFBundleShortVersionString"], info["CFBundleVersion"] = NEW_VERSION
@@ -198,7 +200,7 @@ def patch_ipa(src: Path, out: Path, dylib: Path | None, groups: set[str] | None 
         return {
             "patches": [f"{p.group} {p.address:#x}: {p.asm}" for p in applied],
             "dylib": DYLIB_INSTALL if dylib else None,
-            "model": model.name if model else None,
+            "models": [m.name for m in models or []],
             "version": NEW_VERSION,
             "sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
         }
@@ -210,7 +212,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--dylib", type=Path, help="LumaFix.dylib built for arm64 iOS")
     ap.add_argument("--no-dylib", action="store_true", help="binary patches only")
-    ap.add_argument("--model", type=Path, help="compiled LumaScene.mlmodelc to bundle")
+    ap.add_argument("--model", type=Path, action="append", default=[],
+                    help="compiled model to bundle (repeatable): " + ", ".join(sorted(MODEL_NAMES)))
     ap.add_argument("--only", nargs="*", help="patch groups to apply (default: all)",
                     choices=sorted({p.group for p in PATCHES}))
     args = ap.parse_args(argv)
@@ -225,7 +228,7 @@ def main(argv: list[str]) -> int:
     for line in result["patches"]:
         print("patched", line)
     print("dylib:", result["dylib"] or "none")
-    print("scene model:", result["model"] or "none")
+    print("models:", ", ".join(result["models"]) or "none")
     print("version:", ".".join(result["version"][:1]), "build", result["version"][1])
     print("sha256:", result["sha256"])
     print("wrote", args.out)

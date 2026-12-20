@@ -92,18 +92,18 @@ jobs:
           python-version: "3.12"  # coremltools ships its native runtime for this version
 
       - name: Export and check Core ML models
-        if: hashFiles('training/models/heads/scene_head.pt') != ''
+        if: hashFiles('training/models/heads/vision_heads.pt') != ''
         run: |
           "${{ steps.py312.outputs.python-path }}" -m venv build/mlenv
           build/mlenv/bin/pip install -q "torch==2.7.*" "torchvision==0.22.*" timm coremltools numpy pillow \
-            "scikit-learn<=1.5.1" pyarrow
-          # Exported with the PyTorch version coremltools is tested with, from the committed heads.
+            "scikit-learn<=1.5.1" pyarrow "transformers>=4.45,<5"
+          # Exported with the PyTorch version coremltools is tested with: LumaVision from the
+          # committed heads, LumaDepth from the pretrained Depth Anything V2 Small weights.
           .github/ci/step.sh "Export Core ML" bash -c '
             cd training &&
-            ../build/mlenv/bin/python -m hf.export_models scene --head models/heads/scene_head.pt \
-              --out ../build/models/LumaScene.mlpackage &&
-            ../build/mlenv/bin/python -m hf.export_models aesthetic --head models/heads/aesthetic_head.pt \
-              --out ../build/models/LumaAesthetic.mlpackage'
+            ../build/mlenv/bin/python -m hf.export_vision --heads models/heads/vision_heads.pt \
+              --out ../build/models/LumaVision.mlpackage --compress pal8 &&
+            ../build/mlenv/bin/python -m hf.export_depth --out ../build/models/LumaDepth.mlpackage --compress int8'
           cp training/models/*.json build/models/
           set +e
           build/mlenv/bin/python training/hf/coreml_check.py verify --models build/models > build/logs/coreml.txt 2>&1
@@ -120,25 +120,30 @@ jobs:
             xcrun -sdk "$2" clang -target "$1" -isysroot "$(xcrun --sdk "$2" --show-sdk-path)" \
               -dynamiclib -fno-objc-arc -fmodules -O2 -Wall \
               -framework Foundation -framework AVFoundation -framework CoreImage \
-              -framework CoreGraphics -framework Vision -framework CoreML \
-              -install_name @executable_path/Frameworks/LumaFix.dylib \
-              -Iipa-patch/LumaFix ipa-patch/LumaFix/LumaFix.m ipa-patch/LumaFix/LumaLabels.c -o "$3"
+              -framework CoreGraphics -framework Vision -framework CoreML -framework CoreVideo \
+              -framework ImageIO -install_name @executable_path/Frameworks/LumaFix.dylib \
+              -Iipa-patch/LumaFix ipa-patch/LumaFix/LumaFix.m ipa-patch/LumaFix/LumaModels.m \
+              ipa-patch/LumaFix/LumaLabels.c -o "$3"
           }
           export -f build_dylib
-          .github/ci/step.sh "LumaFix.dylib" build_dylib arm64-apple-ios15.0 iphoneos build/LumaFix.dylib
+          .github/ci/step.sh "LumaFix.dylib" build_dylib arm64-apple-ios18.0 iphoneos build/LumaFix.dylib
           .github/ci/step.sh "LumaFix.dylib (simulator)" \
-            build_dylib arm64-apple-ios15.0-simulator iphonesimulator build/LumaFix-sim.dylib
+            build_dylib arm64-apple-ios18.0-simulator iphonesimulator build/LumaFix-sim.dylib
           codesign -f -s - build/LumaFix.dylib
 
-      - name: Compile scene model
+      - name: Compile models
         run: |
-          [ -d build/models/LumaScene.mlpackage ] || exit 0
-          .github/ci/step.sh "Compile LumaScene" xcrun coremlcompiler compile build/models/LumaScene.mlpackage build/
+          for m in LumaVision LumaDepth; do
+            [ -d build/models/$m.mlpackage ] || continue
+            .github/ci/step.sh "Compile $m" xcrun coremlcompiler compile build/models/$m.mlpackage build/
+          done
 
       - name: Patch IPA
         run: |
           model=()
-          [ -d build/LumaScene.mlmodelc ] && model=(--model build/LumaScene.mlmodelc)
+          for m in LumaVision LumaDepth; do
+            [ -d build/$m.mlmodelc ] && model+=(--model build/$m.mlmodelc)
+          done
           .github/ci/step.sh "Patch IPA" python3 ipa-patch/patch_ipa.py \
             --ipa ipa-patch/input/Luma-0.12-unsigned.ipa --dylib build/LumaFix.dylib \
             --out build/Luma-0.12.1-unsigned.ipa "${model[@]}"
@@ -165,7 +170,8 @@ jobs:
             build/Luma-0.12.1-unsigned.ipa
             build/LumaFix.dylib
             build/ios/LumaKernels.ci.metallib
-            build/LumaScene.mlmodelc
+            build/LumaVision.mlmodelc
+            build/LumaDepth.mlmodelc
             build/models/
             build/logs/
           if-no-files-found: warn

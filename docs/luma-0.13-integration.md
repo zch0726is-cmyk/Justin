@@ -7,7 +7,7 @@ IPA 没有源码，所以这里给的是**可直接放进原 Xcode 工程的新�
 ```
 LumaCore/      纯 Swift 决策逻辑（场景、防抖、空间、姿势、提示、审美融合、风格），无 Apple 专有框架，Linux 上已编译并通过 41 个单元测试
 LumaApple/     iOS 集成代码（Vision/Core ML、拍摄设置、HDR 渲染、Metal 实时预览），依赖 Apple 框架，需在 Xcode 中编译
-training/      场景模型、审美模型的数据准备、训练、导出 Core ML
+training/      六个模型（场景、审美、构图、光线、人像、深度）的数据准备、训练、导出 Core ML
 docs/          逆向分析报告与本指南
 ```
 
@@ -23,7 +23,7 @@ docs/          逆向分析报告与本指南
      ```
      Output Files：`$(METAL_LIBRARY_OUTPUT_DIR)/$(INPUT_FILE_BASE).metallib`（`INPUT_FILE_BASE` 为 `LumaKernels.ci`，产物即 `LumaKernels.ci.metallib`）。
    - 没有这个 metallib 时代码会自动跳过 HDR 转移，只输出带 P3 10 bit 的 SDR 成片，不会崩溃。
-4. 把 `LumaScene.mlpackage`、`LumaAesthetic.mlpackage`（luma-macos 工作流的 `luma-ipa` 产物里的 `models/`，或按 `training/README.md` 第 3 节在本地导出）拖进工程（Xcode 会编译成 `.mlmodelc`）。缺少模型时会自动退回“Vision 标签加规则”的判定，仍比 0.12 准确。
+4. 把 `LumaVision.mlpackage`、`LumaDepth.mlpackage`（luma-macos 工作流的 `luma-ipa` 产物里的 `models/`，或按 `training/README.md` 第 4 节在本地导出）拖进工程（Xcode 会编译成 `.mlmodelc`）。`LumaApple/LumaModelRunners.swift` 负责调用：`SceneModelRunner`、`AestheticModelRunner` 读 LumaVision，`DepthEstimator` 读 LumaDepth。缺少模型时会自动退回“Vision 标签加规则”的判定，仍比 0.12 准确。
 
 ## 2. 替换点（对照 0.12 的类型）
 
@@ -67,16 +67,21 @@ let display = presenter.update(time: CACurrentMediaTime(), poseHints: plan.poseH
 
 ## 4. 模型
 
-已经用 Hugging Face 数据在 CPU 上训练好两个模型（方法见 `training/README.md` 第 3 节）。仓库里存的是输出头（`training/models/heads/`），luma-macos 工作流会把它们和预训练骨干网络一起导出成 Core ML，与 PyTorch 逐一核对后放进产物：
+六个模型都已用 Hugging Face 数据在 CPU 上训练好（方法、数据和完整指标见 `training/README.md` 第 4 节）。其中五个是同一个 Core ML 模型的输出头，深度单独一个：
 
-| 模型 | 输入 | 输出 | 指标 |
+| 模型 | 文件 | 输出 | 测试集指标 |
 | --- | --- | --- | --- |
-| `LumaScene.mlpackage`（14 MB，8 位线性量化） | 224×224，中心裁切 | 分类器，标签为 `SceneKind` 的 rawValue | 测试集宏平均召回率 0.775；0.12 的混淆组合：建筑↔天空 2.9%、室内↔花卉 0.6%、美食↔花卉 0% |
-| `LumaAesthetic.mlpackage`（84 MB，8 位调色板量化） | 224×224，等比缩放加黑边 | `score`（1–10）、`preference`、`distribution` | AVA 验证集 SRCC 0.648，众人能分出高下的图片对判断正确率 0.82 |
+| 场景 | `LumaVision`：`scene` | 18 类概率，顺序同 `SceneKind` | 宏平均召回率 0.803，准确率 0.840（日落 1.00、夜景城市 0.42） |
+| 审美 | `LumaVision`：`aesthetic` | AVA 均分（1–10）、偏好 log-odds、标准分 | AVA SRCC 0.648，偏好对正确率 0.82 |
+| 构图 | `LumaVision`：`composition` | GAIC 裁切构图分；AADB 总分、三分法、平衡、对称、重复、主体、景深 | AADB 总分 SRCC 0.666；GAIC 同图裁切排序 SRCC 0.45 |
+| 光线 | `LumaVision`：`lighting` | AADB 光线；SPAQ 质量、亮度、色彩、对比、噪点、清晰度；KonIQ 质量；6 种光线条件概率 | SPAQ 质量 SRCC 0.879，KonIQ 0.824，光线条件准确率 0.889 |
+| 人像 | `LumaVision`：`portrait` | 人像审美标准分；睁眼概率（在人脸框上运行） | TAD66K 人像 SRCC 0.558；睁眼在合成人脸测试集上 1.00 |
+| 深度 | `LumaDepth` | 518×392 相对视差（近 = 1，远 ≈ 0） | 未重新训练，直接用 Depth Anything V2 Small |
 
-- 6 位量化会让输出明显偏离（审美分差到 0.5），所以用 8 位；CI 里的 Core ML 结果与 PyTorch 相比：场景最大概率差约 0.02，审美分最大差约 0.1。
-- 场景模型没有 sunset（日落）的训练数据，日落仍由 `SceneFusion` 的光度规则判断；湖泊倒影↔海岸（12.7%）、街道↔建筑（8.3%）仍有混淆。
-- 要达到 `training/README.md` 里定的上线标准（宏平均召回率 ≥ 0.85），需要用第 1、2 节的方式，在 GPU 上用取景器真实画面做完整微调。
+- LumaVision 的输入是 224×224，等比缩放加黑边（Vision `.scaleFit`），约 86 MB（8 位调色板）；LumaDepth 的输入是 518×392 横图（竖图先旋转），约 25 MB（8 位）。CI 会用 Core ML 运行两个模型，与 PyTorch 参考输出比对（`training/hf/coreml_check.py`）。
+- 融合审美分（`VisionHeads.fusedZ`，0.12.1 的注入库用同一公式）：有人物时 审美 0.30 + 构图 0.25 + 光线 0.20 + 人像 0.25，否则 审美 0.40 + 构图 0.35 + 光线 0.25。
+- 已知短板：构图模型对“同一张照片里哪个裁切更好”的判断还弱（同图排序 SRCC 0.45，预测的最佳裁切落在真实前 5 名的比例 0.48），因为骨干网络是冻结的全图特征；睁眼数据是 AI 生成的人脸，真实照片会更难；夜景城市召回率只有 0.42；深度模型给的是相对深度，没有尺度。
+- 这些模型的水平是“公开数据集上的平均人类评分”，不等于专业摄影师。要往专业水平靠，需要有授权的专业作品与专家评分，以及用户在 App 里的真实选择，在 GPU 上做完整微调（第 1、2 节的流程）。
 - 数据集多为研究许可，商用前要换成有授权的数据重新训练。
 
 ## 5. 上线前请在真机验证
@@ -85,4 +90,5 @@ let display = presenter.update(time: CACurrentMediaTime(), poseHints: plan.poseH
 - `CIImage(data:options: [.expandToHDR: true])` 对你的 HEIF 返回的 `contentHeadroom` 是否大于 1；
 - `heif10Representation` 加 `.hdrImage` 写出的文件在照片 App 中是否显示为 HDR；
 - `LiveStyleRenderer` 在 120 Hz 机型上的帧率和发热，必要时把 `preferredFramesPerSecond` 降到 24；
-- `HintPresenter`、`SceneStabilizer` 的时间常数是否合手（都在 `Config` 里，可调）。
+- `HintPresenter`、`SceneStabilizer` 的时间常数是否合手（都在 `Config` 里，可调）；
+- LumaVision（每秒最多 5 次）和 LumaDepth 在真机上的耗时、发热与内存，必要时调低取景器里的推理频率。

@@ -36,8 +36,9 @@ codesign -f -s - "$app/Frameworks/LumaFix.dylib"
 codesign -f -s - "$app"
 xcrun simctl install "$udid" "$app" 2>&1 | tee -a "$report"
 start=$(date +%s)
-xcrun simctl launch "$udid" com.example.LumaFrame 2>&1 | tee -a "$report"
-for t in 5 10 20; do
+# LUMAFIX_SELFTEST: LumaFix runs both models on a synthetic photo and logs the results.
+SIMCTL_CHILD_LUMAFIX_SELFTEST=1 xcrun simctl launch "$udid" com.example.LumaFrame 2>&1 | tee -a "$report"
+for t in 5 10 20 40; do
   sleep $(( t - ($(date +%s) - start) > 0 ? t - ($(date +%s) - start) : 0 ))
   if xcrun simctl spawn "$udid" launchctl list | grep -q 'com.example.LumaFrame'; then
     echo "t=${t}s: running" >> "$report"
@@ -53,12 +54,12 @@ xcrun simctl spawn "$udid" log show --last 3m --style compact \
   --predicate 'eventMessage CONTAINS[c] "LumaFrame" AND (eventMessage CONTAINS[c] "exit" OR eventMessage CONTAINS[c] "terminat" OR eventMessage CONTAINS[c] "crash" OR eventMessage CONTAINS[c] "jetsam")' 2>&1 | tail -15 >> "$report"
 echo "--- LumaFix log" >> "$report"
 xcrun simctl spawn "$udid" log show --last 3m --style compact \
-  --predicate 'subsystem == "com.example.LumaFix"' 2>&1 | tail -20 >> "$report"
+  --predicate 'subsystem == "com.example.LumaFix"' 2>&1 | tail -30 >> "$report"
 echo "--- process" >> "$report"
 if xcrun simctl spawn "$udid" launchctl list | grep -q 'com.example.LumaFrame'; then
-  echo "app still running after 20 s" >> "$report"
+  echo "app still running after 40 s" >> "$report"
 else
-  echo "app NOT running after 20 s" >> "$report"
+  echo "app NOT running after 40 s" >> "$report"
 fi
 echo "--- crash reports" >> "$report"
 crash=$(grep -l -s '"procName":"Luma"\|Luma.app' $(find ~/Library/Logs/DiagnosticReports -type f -mmin -5 2>/dev/null) | head -1)
