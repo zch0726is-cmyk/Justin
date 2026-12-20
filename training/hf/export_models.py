@@ -80,7 +80,23 @@ def check_consistency(task, model, backbone, head, cfg) -> float:
     return float((ref - got).abs().max())
 
 
-def export(task: str, head_path: Path, out: Path, nbits: int | None) -> dict:
+def compress(mlmodel, mode: str):
+    """Weight compression. "pal6" per-tensor k-means (small, lossy on these
+    backbones), "pal6g" 6-bit per grouped channel (group 16), "pal8" 8-bit,
+    "int8" linear per-channel symmetric. CI compares each against PyTorch."""
+    import coremltools.optimize.coreml as cto
+    if mode == "int8":
+        return cto.linear_quantize_weights(mlmodel, cto.OptimizationConfig(
+            global_config=cto.OpLinearQuantizerConfig(mode="linear_symmetric", weight_threshold=4096)))
+    if mode == "pal6g":
+        cfg = cto.OpPalettizerConfig(mode="kmeans", nbits=6, granularity="per_grouped_channel",
+                                     group_size=16, weight_threshold=4096)
+    else:
+        cfg = cto.OpPalettizerConfig(mode="kmeans", nbits=int(mode[3:]), weight_threshold=4096)
+    return cto.palettize_weights(mlmodel, cto.OptimizationConfig(global_config=cfg))
+
+
+def export(task: str, head_path: Path, out: Path, mode: str) -> dict:
     import coremltools as ct
     import torch
 
@@ -95,7 +111,7 @@ def export(task: str, head_path: Path, out: Path, nbits: int | None) -> dict:
         traced = torch.export.export(model, (example,)).run_decompositions({})
     image = ct.ImageType(name="image", shape=(1, 3, SIZE, SIZE), scale=1 / 255.0,
                          color_layout=ct.colorlayout.RGB)
-    common = dict(inputs=[image], convert_to="mlprogram", minimum_deployment_target=ct.target.iOS17,
+    common = dict(inputs=[image], convert_to="mlprogram", minimum_deployment_target=ct.target.iOS18,
                   compute_precision=ct.precision.FLOAT16)
     if task == "scene":
         mlmodel = ct.convert(traced, classifier_config=ct.ClassifierConfig(list(SCENE_CLASSES)), **common)
@@ -104,10 +120,8 @@ def export(task: str, head_path: Path, out: Path, nbits: int | None) -> dict:
         mlmodel = ct.convert(traced, outputs=[ct.TensorType(name="score"), ct.TensorType(name="preference"),
                                               ct.TensorType(name="distribution")], **common)
         mlmodel.short_description = "Luma aesthetic model: score 1-10, preference log-odds, 10-bin distribution"
-    if nbits:
-        from coremltools.optimize.coreml import OpPalettizerConfig, OptimizationConfig, palettize_weights
-        mlmodel = palettize_weights(mlmodel, OptimizationConfig(
-            global_config=OpPalettizerConfig(mode="kmeans", nbits=nbits, weight_threshold=4096)))
+    if mode != "fp16":
+        mlmodel = compress(mlmodel, mode)
     mlmodel.author = "Luma training/hf (frozen backbone + trained head)"
     mlmodel.user_defined_metadata["backbone"] = ckpt["backbone"]
     mlmodel.user_defined_metadata["input"] = "224x224 RGB; scene: center crop, aesthetic: letterbox"
@@ -116,7 +130,7 @@ def export(task: str, head_path: Path, out: Path, nbits: int | None) -> dict:
     spec = mlmodel.get_spec()
     return {"out": str(out), "megabytes": round(size / 1e6, 1), "wrapper_max_diff": diff,
             "inputs": [i.name for i in spec.description.input],
-            "outputs": [o.name for o in spec.description.output], "palettized_bits": nbits}
+            "outputs": [o.name for o in spec.description.output], "compression": mode}
 
 
 def main(argv: list[str]) -> int:
@@ -124,9 +138,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("task", choices=["scene", "aesthetic"])
     ap.add_argument("--head", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--nbits", type=int, default=6, help="weight palettization bits (0 = off)")
+    ap.add_argument("--compress", default="int8", choices=["fp16", "int8", "pal8", "pal6g", "pal6"],
+                    help="weight compression (default int8; see compress())")
     args = ap.parse_args(argv)
-    info = export(args.task, args.head, args.out, args.nbits or None)
+    info = export(args.task, args.head, args.out, args.compress)
     print(json.dumps(info, indent=1))
     return 0
 

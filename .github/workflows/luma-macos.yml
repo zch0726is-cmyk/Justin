@@ -110,15 +110,17 @@ jobs:
           status=0
           check committed training/models || status=1
           # Re-export from the committed heads with the PyTorch version coremltools is tested with.
-          for bits in 0 6; do
-            out=build/coreml/bits$bits; mkdir -p $out
+          for mode in int8 pal6g pal8; do
+            out=build/coreml/$mode; mkdir -p $out
             (cd training && ../build/mlenv/bin/python -m hf.export_models scene --head models/heads/scene_head.pt \
-               --out ../$out/LumaScene.mlpackage --nbits $bits &&
+               --out ../$out/LumaScene.mlpackage --compress $mode &&
              ../build/mlenv/bin/python -m hf.export_models aesthetic --head models/heads/aesthetic_head.pt \
-               --out ../$out/LumaAesthetic.mlpackage --nbits $bits) > build/logs/export_bits$bits.txt 2>&1 \
-              || { python3 .github/ci/annotate.py error "export bits=$bits" build/logs/export_bits$bits.txt; status=1; continue; }
-            check "macos-export-bits$bits" $out || status=1
+               --out ../$out/LumaAesthetic.mlpackage --compress $mode) > build/logs/export_$mode.txt 2>&1 \
+              || { python3 .github/ci/annotate.py error "export $mode" build/logs/export_$mode.txt; status=1; continue; }
+            du -sh $out/*.mlpackage >> build/logs/sizes.txt
+            check "macos-export-$mode" $out || status=1
           done
+          python3 .github/ci/annotate.py notice "Core ML sizes" build/logs/sizes.txt
           exit $status
 
       - name: Build LumaFix.dylib

@@ -35,8 +35,22 @@ cp build/LumaFix-sim.dylib "$app/Frameworks/LumaFix.dylib"
 codesign -f -s - "$app/Frameworks/LumaFix.dylib"
 codesign -f -s - "$app"
 xcrun simctl install "$udid" "$app" 2>&1 | tee -a "$report"
+start=$(date +%s)
 xcrun simctl launch "$udid" com.example.LumaFrame 2>&1 | tee -a "$report"
-sleep 20
+for t in 5 10 20; do
+  sleep $(( t - ($(date +%s) - start) > 0 ? t - ($(date +%s) - start) : 0 ))
+  if xcrun simctl spawn "$udid" launchctl list | grep -q 'com.example.LumaFrame'; then
+    echo "t=${t}s: running" >> "$report"
+  else
+    echo "t=${t}s: not running" >> "$report"
+  fi
+done
+echo "--- Luma errors/faults" >> "$report"
+xcrun simctl spawn "$udid" log show --last 3m --style compact \
+  --predicate 'process == "Luma" AND (messageType == error OR messageType == fault)' 2>&1 | tail -25 >> "$report"
+echo "--- termination" >> "$report"
+xcrun simctl spawn "$udid" log show --last 3m --style compact \
+  --predicate 'eventMessage CONTAINS[c] "LumaFrame" AND (eventMessage CONTAINS[c] "exit" OR eventMessage CONTAINS[c] "terminat" OR eventMessage CONTAINS[c] "crash" OR eventMessage CONTAINS[c] "jetsam")' 2>&1 | tail -15 >> "$report"
 echo "--- LumaFix log" >> "$report"
 xcrun simctl spawn "$udid" log show --last 3m --style compact \
   --predicate 'subsystem == "com.example.LumaFix"' 2>&1 | tail -20 >> "$report"
@@ -47,9 +61,8 @@ else
   echo "app NOT running after 20 s" >> "$report"
 fi
 echo "--- crash reports" >> "$report"
-ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i luma | head -3 >> "$report"
-crash=$(ls -t ~/Library/Logs/DiagnosticReports/Luma* 2>/dev/null | head -1)
-[ -n "$crash" ] && head -60 "$crash" >> "$report"
+crash=$(grep -l -s '"procName":"Luma"\|Luma.app' $(find ~/Library/Logs/DiagnosticReports -type f -mmin -5 2>/dev/null) | head -1)
+if [ -n "$crash" ]; then echo "$crash" >> "$report"; head -c 6000 "$crash" >> "$report"; else echo "none" >> "$report"; fi
 xcrun simctl shutdown "$udid" || true
 xcrun simctl delete "$udid" || true
 cat "$report"
