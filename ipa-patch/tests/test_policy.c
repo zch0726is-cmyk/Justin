@@ -1,0 +1,213 @@
+// cc -std=c11 -Wall -Wextra -I../LumaFix ../LumaFix/LumaPolicy.c test_policy.c -lm -o /tmp/t && /tmp/t
+#include "LumaPolicy.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static int failures = 0;
+
+#define CHECK(cond, ...)                                         \
+    do {                                                         \
+        if (!(cond)) {                                           \
+            failures++;                                          \
+            fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); \
+            fprintf(stderr, __VA_ARGS__);                        \
+            fputc('\n', stderr);                                 \
+        }                                                        \
+    } while (0)
+
+static void one_hot(float *p, int cls, float mass) {
+    for (int i = 0; i < LUMA_SCENES; i++) p[i] = (1 - mass) / (LUMA_SCENES - 1);
+    p[cls] = mass;
+}
+
+static void test_interval(void) {
+    luma_sched s;
+    memset(&s, 0, sizeof s);
+    CHECK(fabs(luma_sched_interval(&s, 0, 0) - 0.2) < 1e-9, "nominal");
+    CHECK(fabs(luma_sched_interval(&s, 1, 0) - 0.35) < 1e-9, "fair");
+    CHECK(fabs(luma_sched_interval(&s, 2, 0) - 1.0) < 1e-9, "serious");
+    CHECK(isinf(luma_sched_interval(&s, 3, 0)), "critical never runs");
+    CHECK(fabs(luma_sched_interval(&s, 0, 1) - 0.4) < 1e-9, "low power doubles");
+    s.latency = 0.1;  // slow device: at most a third of the time
+    CHECK(fabs(luma_sched_interval(&s, 0, 0) - 0.3) < 1e-9, "duty floor %f", luma_sched_interval(&s, 0, 0));
+    s.latency = 5;
+    CHECK(luma_sched_interval(&s, 0, 0) <= 2.0, "capped");
+}
+
+static void test_live_slots(void) {
+    luma_sched s;
+    memset(&s, 0, sizeof s);
+    CHECK(luma_sched_begin_live(&s, 10.0, 0, 0), "first frame runs");
+    CHECK(!luma_sched_begin_live(&s, 10.3, 0, 0), "busy: skipped");
+    CHECK(s.skipped_busy == 1, "busy counted");
+    luma_sched_end(&s, 10.0, 10.02, 1);
+    CHECK(!luma_sched_begin_live(&s, 10.1, 0, 0), "not due yet");
+    CHECK(luma_sched_begin_live(&s, 10.21, 0, 0), "due after 0.2 s");
+    luma_sched_end(&s, 10.21, 10.23, 1);
+    CHECK(fabs(s.latency - 0.02) < 1e-9, "latency %f", s.latency);
+    CHECK(!luma_sched_begin_live(&s, 30.0, 3, 0), "critical: never");
+    // 30 frames/s for 2 s: about 10 jobs.
+    memset(&s, 0, sizeof s);
+    int jobs = 0;
+    for (int f = 0; f < 60; f++) {
+        double t = 100 + f / 30.0;
+        if (luma_sched_begin_live(&s, t, 0, 0)) {
+            jobs++;
+            luma_sched_end(&s, t, t + 0.015, 1);
+        }
+    }
+    CHECK(jobs >= 9 && jobs <= 11, "jobs in 2 s: %d", jobs);
+}
+
+static void test_breaker(void) {
+    luma_sched s;
+    memset(&s, 0, sizeof s);
+    for (int i = 0; i < 3; i++) {
+        CHECK(luma_sched_begin_demand(&s, 1.0 + i), "allowed before trip");
+        luma_sched_end(&s, 1.0 + i, 1.1 + i, 0);
+    }
+    CHECK(!luma_sched_begin_demand(&s, 4.0), "open after 3 failures");
+    CHECK(!luma_sched_begin_live(&s, 20.0, 0, 0), "live refused too");
+    CHECK(luma_sched_begin_demand(&s, 3.1 + 30.0), "half-open after 30 s");
+    for (int i = 0; i < 3; i++) luma_sched_end(&s, 40.0, 40.0, 0);
+    CHECK(!luma_sched_begin_demand(&s, 40.0 + 59.0), "second trip backs off 60 s");
+    CHECK(luma_sched_begin_demand(&s, 40.0 + 61.0), "and recovers");
+    luma_sched_end(&s, 101.0, 101.1, 1);
+    CHECK(s.fail_streak == 0 && s.runs == 1, "success resets the streak");
+}
+
+static void test_tracker(void) {
+    luma_tracker t;
+    luma_tracker_reset(&t);
+    float food[LUMA_SCENES], street[LUMA_SCENES], unsure[LUMA_SCENES], indoor[LUMA_SCENES];
+    one_hot(food, LUMA_SCENE_FOOD, 0.9f);
+    one_hot(street, 4, 0.9f);
+    one_hot(indoor, LUMA_SCENE_INDOOR, 0.9f);
+    for (int i = 0; i < LUMA_SCENES; i++) unsure[i] = 1.0f / LUMA_SCENES;
+
+    CHECK(luma_tracker_decision(&t, 1.0) == -1, "no opinion before data");
+    luma_tracker_update(&t, food, 1.0);
+    CHECK(luma_tracker_decision(&t, 1.0) == 2, "food decided: %d", luma_tracker_decision(&t, 1.0));
+    // A single odd frame does not flip the decision.
+    luma_tracker_update(&t, street, 1.2);
+    CHECK(luma_tracker_decision(&t, 1.2) == 2, "one street frame keeps food");
+    luma_tracker_update(&t, food, 1.4);
+    // Alternating frames never flicker.
+    int flips = 0, last = luma_tracker_decision(&t, 1.4);
+    for (int k = 0; k < 20; k++) {
+        double now = 1.6 + 0.2 * k;
+        luma_tracker_update(&t, (k % 2) ? food : street, now);
+        int d = luma_tracker_decision(&t, now);
+        if (d != last) flips++;
+        last = d;
+    }
+    CHECK(flips <= 1, "alternating frames flipped %d times", flips);
+    // A sustained change switches within about a second.
+    double now = 6.0;
+    int switched_at = -1;
+    for (int k = 0; k < 10; k++, now += 0.2) {
+        luma_tracker_update(&t, street, now);
+        if (switched_at < 0 && luma_tracker_decision(&t, now) == 3) switched_at = k;
+    }
+    CHECK(switched_at >= 0 && switched_at <= 6, "sustained street switched at frame %d", switched_at);
+    // Indoor is a confident "no keyword group" (0), not "no opinion" (-1).
+    for (int k = 0; k < 10; k++, now += 0.2) luma_tracker_update(&t, indoor, now);
+    CHECK(luma_tracker_decision(&t, now) == 0, "indoor -> group 0: %d", luma_tracker_decision(&t, now));
+    // Uncertain frames hand the decision back to the app's labels.
+    for (int k = 0; k < 15; k++, now += 0.2) luma_tracker_update(&t, unsure, now);
+    CHECK(luma_tracker_decision(&t, now) == -1, "unsure -> -1: %d", luma_tracker_decision(&t, now));
+    // Stale opinion is no opinion.
+    // From "unsure" back to a clear scene takes a few frames (smoothing), not one.
+    luma_tracker_update(&t, food, now);
+    CHECK(luma_tracker_decision(&t, now) == -1, "one food frame is not enough");
+    for (int k = 1; k <= 4; k++) luma_tracker_update(&t, food, now + 0.2 * k);
+    now += 0.6;
+    CHECK(luma_tracker_decision(&t, now + 0.2) == 2, "food again after 1 s");
+    CHECK(luma_tracker_decision(&t, now + 2.0) == -1, "stale after 1.5 s");
+    CHECK(luma_tracker_people(&t, now + 2.0) == 0, "people stale");
+    // After a long gap the tracker starts over instead of averaging old scenes.
+    luma_tracker_update(&t, street, now + 10);
+    CHECK(luma_tracker_decision(&t, now + 10) == 3, "restart picks the new scene");
+    float bad[LUMA_SCENES];
+    memcpy(bad, food, sizeof bad);
+    bad[3] = NAN;
+    luma_tracker_update(&t, bad, now + 10.2);
+    CHECK(t.updated == now + 10, "non-finite input ignored");
+}
+
+static LumaVisionOut base(void) {
+    LumaVisionOut v;
+    memset(&v, 0, sizeof v);
+    v.scene[17] = 1;  // general
+    v.lighting[8 + LUMA_LIGHT_DAYLIGHT] = 1;
+    return v;
+}
+
+static void test_fusion(void) {
+    LumaVisionOut v = base();
+    CHECK(fabsf(luma_fused_score(0, &v)) < 1e-6, "neutral heads, neutral Apple -> 0");
+    CHECK(fabsf(luma_fused_score(0.5f, &v) - 0.2f) < 1e-6, "Apple weight 0.4");
+    CHECK(isfinite(luma_fused_score(NAN, &v)), "no Apple score");
+    v.aesthetic[2] = 1;
+    float up = luma_fused_score(0, &v);
+    CHECK(up > 0.05f, "better aesthetics raise the score: %f", up);
+    v.aesthetic[2] = 100;
+    v.composition[0] = v.composition[1] = 100;
+    float hi = luma_fused_score(1, &v);
+    CHECK(hi <= 1.0f && hi > 0.9f, "bounded: %f", hi);
+    v.aesthetic[2] = -100;
+    v.composition[0] = v.composition[1] = -100;
+    CHECK(luma_fused_score(-1, &v) >= -1.0f, "bounded below");
+    // Sharpness counts only at night.
+    v = base();
+    v.lighting[6] = 2;
+    float day = luma_fused_score(0, &v);
+    v.lighting[8 + LUMA_LIGHT_DAYLIGHT] = 0;
+    v.lighting[8 + LUMA_LIGHT_NIGHT] = 1;
+    float night = luma_fused_score(0, &v);
+    CHECK(fabsf(day) < 1e-6 && night > 0.03f, "sharpness day %f night %f", day, night);
+    // People blend is continuous: 0.49 and 0.51 portrait give nearly the same score.
+    v = base();
+    v.portrait[0] = 2;
+    v.scene[17] = 0;
+    v.scene[0] = 0.49f;
+    v.scene[17] = 0.51f;
+    float a = luma_fused_score(0, &v);
+    v.scene[0] = 0.51f;
+    v.scene[17] = 0.49f;
+    float b = luma_fused_score(0, &v);
+    CHECK(fabsf(a - b) < 0.02f, "continuous people blend: %f vs %f", a, b);
+    v.scene[0] = 1;
+    v.scene[17] = 0;
+    CHECK(luma_fused_score(0, &v) > b, "portrait z counts for portraits");
+    // The app's 0.04 margin: a clearly better crop by the heads must clear it.
+    LumaVisionOut c1 = base(), c2 = base();
+    c2.composition[0] = 1.0f;
+    CHECK(luma_fused_score(0.1f, &c2) - luma_fused_score(0.1f, &c1) > 0.04f, "one SD better crop clears 0.04");
+}
+
+static void test_faces(void) {
+    CHECK(luma_face_eligible(0.2, 0.25), "big face");
+    CHECK(!luma_face_eligible(0.03, 0.04), "tiny face skipped");
+    CHECK(!luma_face_eligible(NAN, 0.3), "nan");
+    CHECK(fabsf(luma_face_quality(0.8f, 1) - 0.8f) < 1e-6, "open eyes keep Apple's value");
+    CHECK(fabsf(luma_face_quality(0.8f, 0) - 0.2f) < 1e-6, "closed eyes quarter it");
+    CHECK(fabsf(luma_face_quality(0.8f, NAN) - 0.8f) < 1e-6, "unknown eyes keep it");
+}
+
+int main(void) {
+    test_interval();
+    test_live_slots();
+    test_breaker();
+    test_tracker();
+    test_fusion();
+    test_faces();
+    if (failures) {
+        fprintf(stderr, "%d failures\n", failures);
+        return 1;
+    }
+    puts("policy tests passed");
+    return 0;
+}

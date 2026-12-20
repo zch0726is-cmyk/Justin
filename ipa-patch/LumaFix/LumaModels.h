@@ -3,21 +3,20 @@
 
 #import <Foundation/Foundation.h>
 
-/// Installs the model hooks. `performOriginal` receives the original
-/// -[VNImageRequestHandler performRequests:error:] so the scene hook in
-/// LumaFix.m and the model passes share one swizzle.
+/// Installs the model hooks and starts loading LumaVision.
 void LMInstall(void);
 
 /// Called by the performRequests hook in LumaFix.m for calls from the app.
-/// Adds the LumaVision request when one is due, runs `perform`, then hands the
-/// outputs to the scene decision, the aesthetic fusion and the face pass.
+/// Starts the viewfinder pass (asynchronously, on the frame the handler was
+/// made from) when one is due, runs `perform`, then gives still passes the
+/// fused aesthetic score and the eye-weighted face quality.
 BOOL LMPerform(id handler, NSArray *requests, NSError **error,
                BOOL (^perform)(NSArray *requests, NSError **error));
 
-/// Scene probabilities for a VNClassifyImageRequest of the current pass, or
-/// the cached ones of a recent frame; NULL if none. 18 floats, in
-/// luma_train.taxonomy.SCENE_CLASSES order.
-const float *LMSceneProbabilities(id classifyRequest);
+/// The keyword group (0 none, 1 scenery, 2 food, 3 city) the scene model is
+/// confident about after smoothing over recent frames, or -1 when it has no
+/// recent, confident opinion (the app's own labels then decide).
+int LMSceneDecision(void);
 
 /// For the log line: which models are bundled.
 BOOL LMVisionBundled(void);

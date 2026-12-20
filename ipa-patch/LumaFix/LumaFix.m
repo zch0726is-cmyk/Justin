@@ -99,15 +99,6 @@ static NSString *Luma_identifier(id self, SEL _cmd) {
 // ---- trained scene model (LumaVision scene head, see LumaModels.m)
 
 static IMP gPerform;
-static const double kModelConfident = 0.6;
-
-/// luma_train.taxonomy.SCENE_CLASSES index -> the 0.12 keyword group.
-static const LumaCategory kSceneGroup[18] = {
-    LUMA_CAT_NONE,    LUMA_CAT_NONE,    LUMA_CAT_FOOD,    LUMA_CAT_CITY,    LUMA_CAT_CITY,    LUMA_CAT_CITY,
-    LUMA_CAT_SCENERY, LUMA_CAT_SCENERY, LUMA_CAT_SCENERY, LUMA_CAT_SCENERY, LUMA_CAT_SCENERY, LUMA_CAT_SCENERY,
-    LUMA_CAT_SCENERY, LUMA_CAT_SCENERY, LUMA_CAT_NONE,    LUMA_CAT_NONE,    LUMA_CAT_NONE,    LUMA_CAT_NONE,
-};  // portrait group food architecture street nightCity mountain coast lakeReflection forest snow sunset
-    // sky flower pet indoor document general
 
 /// One Vision pass for the app's requests plus whatever model work is due.
 static BOOL Luma_perform(id self, SEL _cmd, NSArray *requests, NSError **error) {
@@ -116,18 +107,6 @@ static BOOL Luma_perform(id self, SEL _cmd, NSArray *requests, NSError **error) 
     return LMPerform(self, requests, error, ^BOOL(NSArray *r, NSError **e) {
         return ((Fn)gPerform)(self, _cmd, r, e);
     });
-}
-
-/// Returns the group the model is confident about, or -1.
-static int ModelDecision(id classifyRequest) {
-    const float *p = LMSceneProbabilities(classifyRequest);
-    if (!p) return -1;
-    double group[4] = {0, 0, 0, 0};
-    for (int i = 0; i < 18; i++) group[kSceneGroup[i]] += p[i];
-    int best = 0;
-    for (int c = 1; c <= 3; c++)
-        if (group[c] > group[best]) best = c;
-    return group[best] >= kModelConfident ? best : -1;
 }
 
 static NSArray *Luma_results(id self, SEL _cmd) {
@@ -155,7 +134,8 @@ static NSArray *Luma_results(id self, SEL _cmd) {
     int best = 0;  // score[0] stays 0, so any keyword group with evidence wins over "none"
     for (int c = LUMA_CAT_SCENERY; c <= LUMA_CAT_CITY; c++)
         if (score[c] > score[best]) best = c;
-    int model = ModelDecision(self);
+    // Scene model, smoothed over recent frames (LumaPolicy.c): -1 = no confident, recent opinion.
+    int model = LMSceneDecision();
     if (model >= 0) best = model;  // confident model: 0 = keep no keyword group at all
     else if (best == 0) {
         free(cats);

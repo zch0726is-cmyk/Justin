@@ -59,7 +59,7 @@ xcrun simctl spawn "$udid" log show --last 3m --style compact \
   --predicate 'eventMessage CONTAINS[c] "LumaFrame" AND (eventMessage CONTAINS[c] "exit" OR eventMessage CONTAINS[c] "terminat" OR eventMessage CONTAINS[c] "crash" OR eventMessage CONTAINS[c] "jetsam")' 2>&1 | tail -15 >> "$report"
 echo "--- LumaFix log" >> "$report"
 xcrun simctl spawn "$udid" log show --last 3m --style compact \
-  --predicate 'subsystem == "com.example.LumaFix"' 2>&1 | tail -30 >> "$report"
+  --predicate 'subsystem == "com.example.LumaFix"' 2>&1 | tail -40 >> "$report"
 echo "--- process" >> "$report"
 if alive; then
   echo "app still running after 40 s (pid $pid)" >> "$report"
@@ -72,3 +72,8 @@ if [ -n "$crash" ]; then echo "$crash" >> "$report"; head -c 6000 "$crash" >> "$
 xcrun simctl shutdown "$udid" || true
 xcrun simctl delete "$udid" || true
 cat "$report"
+# The self-test logs FAILED when a model, the viewfinder path or the depth cache misbehaves.
+if grep -q 'LumaFix selftest: .*FAILED\|LumaFix: LumaVision warm-up FAILED' "$report"; then
+  echo "LumaFix self-test failed" >&2
+  exit 1
+fi

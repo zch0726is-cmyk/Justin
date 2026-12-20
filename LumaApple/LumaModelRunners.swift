@@ -22,13 +22,24 @@ struct VisionHeads: Sendable {
     var portraitZ: Double
     var eyesOpen: Double              // meaningful on a face crop
 
-    /// The fused still score LumaFix gives the 0.12 app, without Apple's part.
+    /// The fused still score LumaFix gives the 0.12 app, without Apple's part
+    /// (same formula as luma_fused_z in ipa-patch/LumaFix/LumaPolicy.c).
     var fusedZ: Double {
+        let zA = aestheticZ
         let zC = 0.6 * cropZ + 0.4 * (compositionZ["overall"] ?? 0)
-        let zL = 0.4 * (lightingZ["light"] ?? 0) + 0.3 * (lightingZ["spaqMOS"] ?? 0) + 0.3 * (lightingZ["koniq"] ?? 0)
-        let people = (scene[.portrait] ?? 0) + (scene[.group] ?? 0)
-        return people > 0.5 ? 0.30 * aestheticZ + 0.25 * zC + 0.20 * zL + 0.25 * portraitZ
-                            : 0.40 * aestheticZ + 0.35 * zC + 0.25 * zL
+        // At night sharpness decides more pictures than anything else.
+        let night = min(max(lightCondition["night"] ?? 0, 0), 1)
+        let light = lightingZ["light"] ?? 0, mos = lightingZ["spaqMOS"] ?? 0, koniq = lightingZ["koniq"] ?? 0
+        let day = 0.4 * light + 0.3 * mos + 0.3 * koniq
+        let dark = 0.3 * light + 0.2 * mos + 0.2 * koniq + 0.3 * (lightingZ["sharpness"] ?? 0)
+        let zL = (1 - night) * day + night * dark
+        // People: a continuous blend, so two crops of one photo never switch formulas.
+        let people = min(max((scene[.portrait] ?? 0) + (scene[.group] ?? 0), 0), 1)
+        let p = min(max((people - 0.3) / 0.4, 0), 1)
+        let zP = 0.8 * portraitZ + 0.2 * (compositionZ["dof"] ?? 0)
+        let without = 0.40 * zA + 0.35 * zC + 0.25 * zL
+        let with = 0.30 * zA + 0.25 * zC + 0.20 * zL + 0.25 * zP
+        return min(max((1 - p) * without + p * with, -4), 4)
     }
 }
 

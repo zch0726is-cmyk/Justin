@@ -50,10 +50,12 @@ jobs:
           mkdir -p build/logs && mv build-env.txt build/logs/
           python3 .github/ci/annotate.py notice "Toolchain" build/logs/build-env.txt
 
-      - name: Unit tests (labels, patcher)
+      - name: Unit tests (labels, policy, patcher)
         run: |
           .github/ci/step.sh "Label tests" bash -c \
             'cc -std=c11 -Wall -Wextra -Werror -Iipa-patch/LumaFix ipa-patch/LumaFix/LumaLabels.c ipa-patch/tests/test_labels.c -o build/test_labels && build/test_labels'
+          .github/ci/step.sh "Policy tests" bash -c \
+            'cc -std=c11 -Wall -Wextra -Werror -Iipa-patch/LumaFix ipa-patch/LumaFix/LumaPolicy.c ipa-patch/tests/test_policy.c -lm -o build/test_policy && build/test_policy'
           .github/ci/step.sh "Patcher tests" python3 -m unittest discover -s ipa-patch/tests -p 'test_*.py' -v
 
       - name: LumaCore tests (macOS)
@@ -123,7 +125,7 @@ jobs:
               -framework CoreGraphics -framework Vision -framework CoreML -framework CoreVideo \
               -framework ImageIO -install_name @executable_path/Frameworks/LumaFix.dylib \
               -Iipa-patch/LumaFix ipa-patch/LumaFix/LumaFix.m ipa-patch/LumaFix/LumaModels.m \
-              ipa-patch/LumaFix/LumaLabels.c -o "$3"
+              ipa-patch/LumaFix/LumaLabels.c ipa-patch/LumaFix/LumaPolicy.c -o "$3"
           }
           export -f build_dylib
           .github/ci/step.sh "LumaFix.dylib" build_dylib arm64-apple-ios18.0 iphoneos build/LumaFix.dylib
