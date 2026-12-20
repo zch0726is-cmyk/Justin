@@ -161,3 +161,117 @@ float luma_face_quality(float apple_quality, float eyes_open) {
     double e = clampd(finite_or(eyes_open, 1), 0, 1);
     return (float)(apple_quality * (0.25 + 0.75 * e));
 }
+
+// ---- lens
+
+static const double kLensTau = 0.6;           // smoothing time constant (s)
+static const double kLensRestart = 2.0;       // gap after which smoothing starts over
+static const double kLensStale = 1.5;         // no recent opinion: back to the main camera
+static const double kLensDwell = 2.0;         // at least this long on a lens before the next switch
+static const double kWideEnter = 0.78;        // want <= 0.78 x main (with P(wider) > 0.6) ...
+static const double kWideExit = 0.9;          // ... until the want is back above 0.9 x main
+static const double kTeleEnter = 0.9;         // want >= 0.9 x the telephoto (with P(tighter) > 0.4) ...
+static const double kTeleExit = 0.7;          // ... until it falls below 0.7 x it
+static const double kWaitWide = 1.0, kWaitTele = 1.2, kWaitMain = 0.6;  // how long the want must last
+static const double kHoldBand = 1.12;         // inside the app's own 1.18 deadband
+// Validation (hf/train_framing.py, CPC/GAIC/FCDB/CUHK views): P(wider) > 0.6 is right 70 % of the
+// time (true zoom -0.35 on average when it fires); P(tighter) is rarely confident, so the telephoto
+// mostly comes from the app's own zoom-in, which starts from the main camera now.
+static const double kHoldNear = 0.12;         // |log(want / current)| that counts as "already right"
+static const float kHoldKeep = 0.6f;          // P(keep) needed to hold
+
+void luma_lens_reset(luma_lens *l) {
+    memset(l, 0, sizeof *l);
+    l->base = -1;
+    l->pending = -1;
+}
+
+void luma_lens_update(luma_lens *l, const float f[4], double display_zoom, double now) {
+    if (!(display_zoom > 0) || !isfinite(display_zoom)) return;
+    for (int i = 0; i < 4; i++)
+        if (!isfinite(f[i])) return;
+    double zoom = f[1] < -1.5f ? -1.5 : f[1] > 1.5f ? 1.5 : f[1];
+    double want = log(display_zoom) + zoom;
+    if (l->updated <= 0 || now - l->updated > kLensRestart || now < l->updated) {
+        l->log_want = want;
+        l->wider = f[2];
+        l->tighter = f[3];
+        l->score = f[0];
+    } else {
+        double a = 1.0 - exp(-(now - l->updated) / kLensTau);
+        l->log_want += a * (want - l->log_want);
+        l->wider += (float)a * (f[2] - l->wider);
+        l->tighter += (float)a * (f[3] - l->tighter);
+        l->score += (float)a * (f[0] - l->score);
+    }
+    l->updated = now;
+}
+
+int luma_lens_main(const double *lenses, int n) {
+    int best = 0;
+    for (int i = 1; i < n; i++)
+        if (fabs(log(lenses[i])) < fabs(log(lenses[best]))) best = i;
+    return best;
+}
+
+/// The lens the head asks for now, with hysteresis around the current base.
+static int wanted_lens(const luma_lens *l, const double *lenses, int n, int main_idx, int base) {
+    double want = exp(l->log_want);
+    double m = lenses[main_idx];
+    if (base < main_idx) {  // on the ultra-wide: stay until the want is clearly back
+        if (want < m * kWideExit && l->wider > 0.3f) return base;
+    } else if (base > main_idx) {  // on a telephoto: stay until the want clearly falls
+        if (want >= lenses[base] * kTeleExit && l->tighter > 0.2f) return base;
+    }
+    if (main_idx > 0 && want <= m * kWideEnter && l->wider > 0.6f) return 0;
+    for (int j = n - 1; j > main_idx; j--)
+        if (want >= lenses[j] * kTeleEnter && l->tighter > 0.4f) return j;
+    return main_idx;
+}
+
+int luma_lens_band(luma_lens *l, const double *lenses, int n, double current, double now, double *lo,
+                   double *hi) {
+    *lo = 0;
+    *hi = INFINITY;
+    if (n <= 0) return 0;
+    int main_idx = luma_lens_main(lenses, n);
+    int base = l->base < 0 || l->base >= n ? main_idx : l->base;
+    int fresh = l->updated > 0 && now >= l->updated && now - l->updated < kLensStale;
+    if (!fresh) {
+        if (base != main_idx) l->switches++;
+        base = main_idx;  // no opinion: the main camera, as the app starts
+        l->pending = -1;
+    } else {
+        int want = wanted_lens(l, lenses, n, main_idx, base);
+        if (want == base) {
+            l->pending = -1;
+        } else {
+            if (want != l->pending) {
+                l->pending = want;
+                l->pending_since = now;
+            }
+            double wait = want < main_idx ? kWaitWide : want > main_idx ? kWaitTele : kWaitMain;
+            if (now - l->pending_since >= wait && now - l->switched >= kLensDwell) {
+                base = want;
+                l->switched = now;
+                l->pending = -1;
+                l->switches++;
+            }
+        }
+    }
+    l->base = base == main_idx ? -1 : base;
+    *lo = lenses[base];
+    if (!fresh || !(current > 0)) return 0;
+    // Already right: keep the app from pulling back (the head finds the frame good and its
+    // zoom where it is). Zooming in stays with the app: its subject-box rule keeps the subject.
+    // "Keep" (neither wider nor tighter) must be the head's clear answer; the view
+    // score is relative to other framings of the same scene, so it is not used here.
+    if (l->pending < 0 && fabs(l->log_want - log(current)) < kHoldNear && 1.0f - l->wider - l->tighter >= kHoldKeep &&
+        current >= *lo) {
+        *lo = current / kHoldBand;
+        if (*lo < lenses[base]) *lo = lenses[base];
+        l->holds++;
+        return 1;
+    }
+    return 0;
+}

@@ -197,6 +197,106 @@ static void test_faces(void) {
     CHECK(fabsf(luma_face_quality(0.8f, NAN) - 0.8f) < 1e-6, "unknown eyes keep it");
 }
 
+static void feed(luma_lens *l, float score, float zoom, float wider, float tighter, double display, double t0,
+                 double t1) {
+    float f[4] = {score, zoom, wider, tighter};
+    for (double t = t0; t <= t1 + 1e-9; t += 0.25) luma_lens_update(l, f, display, t);
+}
+
+static void test_lens(void) {
+    const double triple[3] = {0.5, 1.0, 4.0};
+    double lo, hi;
+    luma_lens l;
+    luma_lens_reset(&l);
+    CHECK(luma_lens_main(triple, 3) == 1, "main is 1x");
+    const double dual[2] = {1.0, 2.0};
+    CHECK(luma_lens_main(dual, 2) == 0, "main is 1x on a wide + tele phone");
+
+    // No model opinion: the floor is the main camera, the app may zoom in freely.
+    CHECK(!luma_lens_band(&l, triple, 3, 0.5, 10, &lo, &hi), "no hold without opinion");
+    CHECK(lo == 1.0 && isinf(hi), "main floor by default (%f %f)", lo, hi);
+
+    // An unsure "wider" (P 0.55) never reaches the ultra-wide.
+    for (double t = 5; t <= 9; t += 0.25) {
+        feed(&l, 0, -1.0f, 0.55f, 0.0f, 1.0, t, t);
+        luma_lens_band(&l, triple, 3, 1.0, t, &lo, &hi);
+    }
+    CHECK(lo == 1.0, "unsure wider keeps main (%f)", lo);
+    luma_lens_reset(&l);
+    // A short "wider" blip does not reach the ultra-wide.
+    feed(&l, 0, -1.0f, 0.9f, 0.0f, 1.0, 10, 10.5);
+    luma_lens_band(&l, triple, 3, 1.0, 10.5, &lo, &hi);
+    CHECK(lo == 1.0, "blip keeps main (%f)", lo);
+    // A steady one does, after a second.
+    for (double t = 10.75; t <= 12.0; t += 0.25) {
+        feed(&l, 0, -1.0f, 0.9f, 0.0f, 1.0, t, t);
+        luma_lens_band(&l, triple, 3, 1.0, t, &lo, &hi);
+    }
+    CHECK(lo == 0.5, "steady wider want opens the ultra-wide (%f)", lo);
+    // On the ultra-wide the head sees the wide frame and is content: stays.
+    for (double t = 12.25; t <= 16.0; t += 0.25) {
+        feed(&l, 0.5f, 0.0f, 0.3f, 0.1f, 0.5, t, t);
+        luma_lens_band(&l, triple, 3, 0.5, t, &lo, &hi);
+    }
+    CHECK(l.base == 0, "content on the ultra-wide stays there");
+    // Then wants a tighter frame (0.5 * e^0.9 = 1.23x): back to main after the wait.
+    for (double t = 16.25; t <= 20.0; t += 0.25) {
+        feed(&l, 0, 0.9f, 0.05f, 0.7f, 0.5, t, t);
+        luma_lens_band(&l, triple, 3, 0.5, t, &lo, &hi);
+    }
+    CHECK(lo == 1.0 && l.base == -1, "back to main (%f)", lo);
+
+    // Telephoto: wanted steadily at ~4x.
+    luma_lens_reset(&l);
+    for (double t = 30; t <= 34; t += 0.25) {
+        feed(&l, 0, 1.2f, 0.0f, 0.9f, 1.0, t, t);
+        luma_lens_band(&l, triple, 3, 1.0, t, &lo, &hi);
+    }
+    CHECK(lo == 1.0, "3.3x wanted is short of 0.9 x 4x: main, the app zooms digitally (%f)", lo);
+    luma_lens_reset(&l);
+    for (double t = 30; t <= 34; t += 0.25) {
+        feed(&l, 0, 1.5f, 0.0f, 0.9f, 1.0, t, t);
+        luma_lens_band(&l, triple, 3, 1.0, t, &lo, &hi);
+    }
+    CHECK(lo == 4.0, "steady tight want opens the telephoto (%f)", lo);
+    // Stale opinion (model stopped): straight back to the main floor.
+    luma_lens_band(&l, triple, 3, 4.0, 40, &lo, &hi);
+    CHECK(lo == 1.0 && isinf(hi), "stale -> main (%f)", lo);
+
+    // Good frame, want here: hold band inside the app's deadband.
+    luma_lens_reset(&l);
+    feed(&l, 1.0f, 0.02f, 0.1f, 0.1f, 1.3, 50, 51);
+    int hold = luma_lens_band(&l, triple, 3, 1.3, 51, &lo, &hi);
+    CHECK(hold && lo > 1.3 / 1.18 && lo < 1.3 && isinf(hi), "hold: no pulling back, zoom-in free (%f %f)", lo, hi);
+    // Unsure head (keep only 0.4): no hold, the app decides.
+    luma_lens_reset(&l);
+    feed(&l, 1.0f, 0.02f, 0.3f, 0.3f, 1.3, 50, 51);
+    CHECK(!luma_lens_band(&l, triple, 3, 1.3, 51, &lo, &hi), "no hold when unsure");
+    // Want elsewhere: no hold.
+    luma_lens_reset(&l);
+    feed(&l, 1.0f, 0.4f, 0.05f, 0.3f, 1.3, 50, 51);
+    CHECK(!luma_lens_band(&l, triple, 3, 1.3, 51, &lo, &hi), "no hold when the head wants tighter");
+    // Dwell: no ping-pong right after a switch.
+    luma_lens_reset(&l);
+    for (double t = 60; t <= 61.5; t += 0.25) {
+        feed(&l, 0, -1.0f, 0.9f, 0.0f, 1.0, t, t);
+        luma_lens_band(&l, triple, 3, 1.0, t, &lo, &hi);
+    }
+    CHECK(l.base == 0, "switched to wide");
+    for (double t = 61.75; t <= 62.5; t += 0.25) {
+        feed(&l, 0, 1.2f, 0.0f, 0.8f, 0.5, t, t);
+        luma_lens_band(&l, triple, 3, 0.5, t, &lo, &hi);
+    }
+    CHECK(l.base == 0, "dwell keeps the lens for 2 s");
+    // Garbage in: ignored.
+    luma_lens_reset(&l);
+    float bad[4] = {NAN, 0, 0, 0};
+    luma_lens_update(&l, bad, 1.0, 1);
+    CHECK(l.updated == 0, "nan ignored");
+    luma_lens_band(&l, dual, 2, 1.0, 1, &lo, &hi);
+    CHECK(lo == 1.0, "dual camera main floor");
+}
+
 int main(void) {
     test_interval();
     test_live_slots();
@@ -204,6 +304,7 @@ int main(void) {
     test_tracker();
     test_fusion();
     test_faces();
+    test_lens();
     if (failures) {
         fprintf(stderr, "%d failures\n", failures);
         return 1;

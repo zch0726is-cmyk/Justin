@@ -9,6 +9,9 @@
 //               keyword group does not flicker between frames
 //   fusion      the still score handed to the app (Apple's scale, -1...1) and
 //               the eye-weighted face capture quality
+//   lens        which camera the AI framing may use: the main camera unless
+//               the framing head asks, steadily, for a wider or tighter view;
+//               and no pulling back when the frame is already good
 #pragma once
 
 #ifdef __cplusplus
@@ -34,6 +37,8 @@ typedef struct {
     float lighting[14];        // z: AADB light, SPAQ MOS, brightness, colour, contrast, noise, sharpness,
                                // KonIQ; then the 6 lighting condition probabilities
     float portrait[2];         // z: portrait aesthetics; P(eyes open)
+    float framing[4];          // view score z; zoom = log of the wanted linear scale change (+ tighter);
+                               // P(wider), P(tighter). NAN when the model has no framing head.
 } LumaVisionOut;
 
 /// Keyword group of the 0.12 app for each scene class: 0 none, 1 scenery, 2 food, 3 city
@@ -93,6 +98,35 @@ double luma_fused_z(const LumaVisionOut *v);
 int luma_face_eligible(double width, double height);
 /// Face capture quality weighted by the eyes-open probability.
 float luma_face_quality(float apple_quality, float eyes_open);
+
+// ---- lens
+
+/// Smoothed framing opinion of the viewfinder passes. Zooms are display zoom
+/// factors (the numbers on the app's lens buttons: 0.5, 1, 2, 4 ...).
+typedef struct {
+    double log_want;      // smoothed log of the display zoom the head wants
+    float wider, tighter; // smoothed P(wider), P(tighter)
+    float score;          // smoothed view score z (for the log; relative, so not a gate)
+    double updated;       // time of the last update, 0 = never
+    int base;             // lens the floor sits on (index into the caller's list), -1 = main
+    int pending;          // lens the head has been asking for, -1 = none
+    double pending_since, switched;
+    unsigned holds, switches;  // counters for the stats line
+} luma_lens;
+
+void luma_lens_reset(luma_lens *l);
+/// One viewfinder pass: framing[4] as LumaVisionOut.framing, on a frame shown at `display_zoom`.
+void luma_lens_update(luma_lens *l, const float framing[4], double display_zoom, double now);
+/// Index of the main camera in `lenses` (ascending display zooms): the one nearest 1x.
+int luma_lens_main(const double *lenses, int n);
+/// The zoom range (display units) to hand the app's framer for this decision.
+/// lo is the floor: the main camera unless the head steadily wants the
+/// ultra-wide or a telephoto; when the frame is already good, lo rises to just
+/// below `current` (inside the app's deadband), so the app does not pull back.
+/// hi is INFINITY (the app's own limits apply). Returns 1 when holding.
+/// The caller clamps to the device.
+int luma_lens_band(luma_lens *l, const double *lenses, int n, double current, double now, double *lo,
+                   double *hi);
 
 #ifdef __cplusplus
 }

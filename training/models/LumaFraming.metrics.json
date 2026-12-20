@@ -1,0 +1,288 @@
+{
+ "views": {
+  "train": 135030,
+  "val": 17114,
+  "test": 20379
+ },
+ "per_source_views": {
+  "cpc": 129499,
+  "gaic": 23484,
+  "fcdb": 11940,
+  "cuhk": 7600
+ },
+ "test": {
+  "cpc": {
+   "zoom": {
+    "n": 12964,
+    "srcc": 0.615,
+    "plcc": 0.613,
+    "mae": 0.187,
+    "direction_acc_when_needed": 0.881,
+    "wider_precision": 0.673,
+    "wider_recall": 0.719,
+    "wider_share": 0.411,
+    "tighter_precision": 0.552,
+    "tighter_recall": 0.013,
+    "tighter_share": 0.093
+   },
+   "view": {
+    "images": 1080,
+    "mean_srcc": 0.607,
+    "pred_best_in_true_top3": 0.851,
+    "pred_best_percentile": 0.836
+   },
+   "view_old_gaic_head": {
+    "images": 1080,
+    "mean_srcc": 0.41,
+    "pred_best_in_true_top3": 0.645,
+    "pred_best_percentile": 0.67
+   }
+  },
+  "gaic": {
+   "zoom": {
+    "n": 3800,
+    "srcc": 0.457,
+    "plcc": 0.571,
+    "mae": 0.123,
+    "direction_acc_when_needed": 0.877,
+    "wider_precision": 0.514,
+    "wider_recall": 0.449,
+    "wider_share": 0.104,
+    "tighter_precision": 0.278,
+    "tighter_recall": 0.019,
+    "tighter_share": 0.068
+   },
+   "view": {
+    "images": 200,
+    "mean_srcc": 0.627,
+    "pred_best_in_true_top3": 0.67,
+    "pred_best_percentile": 0.795
+   },
+   "view_old_gaic_head": {
+    "images": 200,
+    "mean_srcc": 0.458,
+    "pred_best_in_true_top3": 0.505,
+    "pred_best_percentile": 0.697
+   }
+  },
+  "fcdb": {
+   "zoom": {
+    "n": 2407,
+    "srcc": 0.628,
+    "plcc": 0.647,
+    "mae": 0.166,
+    "direction_acc_when_needed": 0.856,
+    "wider_precision": 0.658,
+    "wider_recall": 0.628,
+    "wider_share": 0.227,
+    "tighter_precision": 0.85,
+    "tighter_recall": 0.039,
+    "tighter_share": 0.181
+   }
+  },
+  "cuhk": {
+   "zoom": {
+    "n": 1208,
+    "srcc": 0.617,
+    "plcc": 0.64,
+    "mae": 0.154,
+    "direction_acc_when_needed": 0.936,
+    "wider_precision": 0.555,
+    "wider_recall": 0.717,
+    "wider_share": 0.257,
+    "tighter_precision": 0.0,
+    "tighter_recall": 0.0,
+    "tighter_share": 0.041
+   }
+  },
+  "all_zoom": {
+   "n": 20379,
+   "srcc": 0.626,
+   "plcc": 0.634,
+   "mae": 0.171,
+   "direction_acc_when_needed": 0.881,
+   "wider_precision": 0.657,
+   "wider_recall": 0.696,
+   "wider_share": 0.323,
+   "tighter_precision": 0.567,
+   "tighter_recall": 0.019,
+   "tighter_share": 0.096
+  },
+  "whole_photo_zoom": {
+   "mean_true": 0.22,
+   "mean_pred": 0.038,
+   "p_wider_fired": 0.035
+  }
+ },
+ "val": {
+  "cpc": {
+   "zoom": {
+    "n": 12861,
+    "srcc": 0.622,
+    "plcc": 0.624,
+    "mae": 0.187,
+    "direction_acc_when_needed": 0.872,
+    "wider_precision": 0.668,
+    "wider_recall": 0.728,
+    "wider_share": 0.41,
+    "tighter_precision": 0.548,
+    "tighter_recall": 0.014,
+    "tighter_share": 0.098
+   },
+   "view": {
+    "images": 1072,
+    "mean_srcc": 0.628,
+    "pred_best_in_true_top3": 0.87,
+    "pred_best_percentile": 0.853
+   },
+   "view_old_gaic_head": {
+    "images": 1072,
+    "mean_srcc": 0.441,
+    "pred_best_in_true_top3": 0.675,
+    "pred_best_percentile": 0.701
+   }
+  },
+  "gaic": {
+   "zoom": {
+    "n": 2413,
+    "srcc": 0.503,
+    "plcc": 0.593,
+    "mae": 0.117,
+    "direction_acc_when_needed": 0.899,
+    "wider_precision": 0.554,
+    "wider_recall": 0.415,
+    "wider_share": 0.098,
+    "tighter_precision": 0.5,
+    "tighter_recall": 0.091,
+    "tighter_share": 0.055
+   },
+   "view": {
+    "images": 127,
+    "mean_srcc": 0.606,
+    "pred_best_in_true_top3": 0.614,
+    "pred_best_percentile": 0.746
+   },
+   "view_old_gaic_head": {
+    "images": 127,
+    "mean_srcc": 0.433,
+    "pred_best_in_true_top3": 0.504,
+    "pred_best_percentile": 0.683
+   }
+  },
+  "fcdb": {
+   "zoom": {
+    "n": 1096,
+    "srcc": 0.598,
+    "plcc": 0.639,
+    "mae": 0.156,
+    "direction_acc_when_needed": 0.838,
+    "wider_precision": 0.681,
+    "wider_recall": 0.555,
+    "wider_share": 0.232,
+    "tighter_precision": 0.353,
+    "tighter_recall": 0.043,
+    "tighter_share": 0.129
+   }
+  },
+  "cuhk": {
+   "zoom": {
+    "n": 744,
+    "srcc": 0.573,
+    "plcc": 0.599,
+    "mae": 0.157,
+    "direction_acc_when_needed": 0.961,
+    "wider_precision": 0.587,
+    "wider_recall": 0.642,
+    "wider_share": 0.274,
+    "tighter_precision": 0.8,
+    "tighter_recall": 0.16,
+    "tighter_share": 0.034
+   }
+  },
+  "all_zoom": {
+   "n": 17114,
+   "srcc": 0.625,
+   "plcc": 0.633,
+   "mae": 0.174,
+   "direction_acc_when_needed": 0.875,
+   "wider_precision": 0.662,
+   "wider_recall": 0.705,
+   "wider_share": 0.349,
+   "tighter_precision": 0.506,
+   "tighter_recall": 0.025,
+   "tighter_share": 0.091
+  },
+  "whole_photo_zoom": {
+   "mean_true": 0.222,
+   "mean_pred": 0.038,
+   "p_wider_fired": 0.034
+  }
+ },
+ "view_norm": [
+  0.08373502641916275,
+  1.2434031963348389
+ ],
+ "history": [
+  {
+   "epoch": 0,
+   "loss": 291.56,
+   "val_view_srcc": 0.589,
+   "val_zoom_srcc": 0.56
+  },
+  {
+   "epoch": 1,
+   "loss": 249.65,
+   "val_view_srcc": 0.612,
+   "val_zoom_srcc": 0.591
+  },
+  {
+   "epoch": 2,
+   "loss": 237.33,
+   "val_view_srcc": 0.615,
+   "val_zoom_srcc": 0.618
+  },
+  {
+   "epoch": 3,
+   "loss": 226.62,
+   "val_view_srcc": 0.626,
+   "val_zoom_srcc": 0.625
+  },
+  {
+   "epoch": 4,
+   "loss": 214.07,
+   "val_view_srcc": 0.62,
+   "val_zoom_srcc": 0.62
+  },
+  {
+   "epoch": 5,
+   "loss": 200.22,
+   "val_view_srcc": 0.617,
+   "val_zoom_srcc": 0.631
+  },
+  {
+   "epoch": 6,
+   "loss": 185.0,
+   "val_view_srcc": 0.613,
+   "val_zoom_srcc": 0.628
+  },
+  {
+   "epoch": 7,
+   "loss": 171.69,
+   "val_view_srcc": 0.606,
+   "val_zoom_srcc": 0.628
+  },
+  {
+   "epoch": 8,
+   "loss": 162.03,
+   "val_view_srcc": 0.602,
+   "val_zoom_srcc": 0.625
+  },
+  {
+   "epoch": 9,
+   "loss": 157.08,
+   "val_view_srcc": 0.6,
+   "val_zoom_srcc": 0.624
+  }
+ ],
+ "note": "hf/train_framing.py: views of CPC, GAIC, FCDB, CUHK photos; view = in-photo ranking of framings, zoom = log linear scale to the framing people chose (+ tighter); view_old_gaic_head = the previous composition[0] head on the same views"
+}

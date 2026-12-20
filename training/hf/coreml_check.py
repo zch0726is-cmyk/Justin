@@ -50,7 +50,8 @@ def _tensor(ims):
 
 
 def reference(scene_head: Path | None, aesthetic_head: Path | None, out: Path,
-              vision_heads: Path | None = None, depth: str | None = None) -> None:
+              vision_heads: Path | None = None, depth: str | None = None, framing: Path | None = None,
+              view_as_crop: bool = False) -> None:
     import torch
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -60,10 +61,11 @@ def reference(scene_head: Path | None, aesthetic_head: Path | None, out: Path,
     ref = json.loads(out.read_text()) if out.exists() else {}
     if vision_heads:
         from hf.export_vision import OUTPUTS, build as build_vision
-        model = build_vision(vision_heads)[0]
+        model = build_vision(vision_heads, framing, view_as_crop)[0]
         with torch.no_grad():
             outs = [t.numpy() for t in model(x)]
-        ref["vision"] = {o: v.round(5).tolist() for o, v in zip(OUTPUTS, outs)}
+        names = OUTPUTS + (["framing"] if framing else [])
+        ref["vision"] = {o: v.round(5).tolist() for o, v in zip(names, outs)}
         ref["vision"]["scene_classes"] = list(SCENE_CLASSES)
     if depth:
         from hf.export_depth import H, W, build as build_depth
@@ -152,9 +154,17 @@ def verify_vision(ct, path: Path, ref: dict, ims) -> list[str]:
     classes = ref["scene_classes"]
     worst: dict[str, float] = {}
     agree = 0
+    framing = []
     for i, im in enumerate(ims):
         out = m.predict({"image": im})
-        for name in ("scene", "aesthetic", "composition", "lighting", "portrait"):
+        if "framing" in out:
+            framing.append(np.ravel(out["framing"]).astype(np.float64)[:4])
+        for name in ("scene", "aesthetic", "composition", "lighting", "portrait", "framing"):
+            if name not in ref:
+                continue
+            if name not in out:
+                worst[name] = float("inf")
+                continue
             got, want = np.ravel(out[name]).astype(np.float64), np.array(ref[name][i], np.float64)
             worst[name] = max(worst.get(name, 0.0), float(np.abs(got - want).max()))
             if name == "scene":
@@ -173,6 +183,12 @@ def verify_vision(ct, path: Path, ref: dict, ims) -> list[str]:
     for name in ("composition", "lighting", "portrait"):
         if worst[name] > VISION_Z_TOL:
             fails.append(f"LumaVision {name} differs from PyTorch")
+    if "framing" in ref:
+        # view z shares the z tolerance, zoom (log scale) is tighter, the two probabilities the prob one
+        fw = list(np.max(np.abs(np.array(framing) - np.array(ref["framing"])), 0)) if framing else [np.inf] * 4
+        print("LumaVision framing: max abs diff view %.3f zoom %.3f wider %.3f tighter %.3f" % tuple(fw))
+        if fw[0] > VISION_Z_TOL or fw[1] > 0.25 or max(fw[2], fw[3]) > VISION_PROB_TOL:
+            fails.append("LumaVision framing differs from PyTorch")
     return fails
 
 
@@ -205,13 +221,16 @@ def main(argv: list[str]) -> int:
     r.add_argument("--aesthetic-head", type=Path)
     r.add_argument("--vision-heads", type=Path)
     r.add_argument("--depth", help="Depth Anything V2 Small weights (HF id or directory)")
+    r.add_argument("--framing", type=Path, help="framing_head.pt (hf/train_framing.py)")
+    r.add_argument("--view-as-crop", action="store_true")
     r.add_argument("--out", type=Path, required=True)
     v = sub.add_parser("verify")
     v.add_argument("--models", type=Path, required=True)
     v.add_argument("--reference", type=Path, help="default: <models>/reference.json")
     args = ap.parse_args(argv)
     if args.cmd == "reference":
-        reference(args.scene_head, args.aesthetic_head, args.out, args.vision_heads, args.depth)
+        reference(args.scene_head, args.aesthetic_head, args.out, args.vision_heads, args.depth, args.framing,
+                  args.view_as_crop)
         return 0
     return verify(args.models, args.reference)
 

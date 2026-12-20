@@ -104,6 +104,7 @@ jobs:
           .github/ci/step.sh "Export Core ML" bash -c '
             cd training &&
             ../build/mlenv/bin/python -m hf.export_vision --heads models/heads/vision_heads.pt \
+              --framing models/heads/framing_head.pt --view-as-crop \
               --out ../build/models/LumaVision.mlpackage --compress pal8 &&
             ../build/mlenv/bin/python -m hf.export_depth --out ../build/models/LumaDepth.mlpackage --compress int8'
           cp training/models/*.json build/models/
@@ -124,7 +125,7 @@ jobs:
               -framework Foundation -framework AVFoundation -framework CoreImage \
               -framework CoreGraphics -framework Vision -framework CoreML -framework CoreVideo \
               -framework ImageIO -install_name @executable_path/Frameworks/LumaFix.dylib \
-              -Iipa-patch/LumaFix ipa-patch/LumaFix/LumaFix.m ipa-patch/LumaFix/LumaModels.m \
+              -Iipa-patch/LumaFix ipa-patch/LumaFix/LumaFix.m ipa-patch/LumaFix/LumaModels.m ipa-patch/LumaFix/LumaLens.m \
               ipa-patch/LumaFix/LumaLabels.c ipa-patch/LumaFix/LumaPolicy.c -o "$3"
           }
           export -f build_dylib

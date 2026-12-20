@@ -75,7 +75,7 @@ python -m hf.coreml_check reference --scene-head runs/scene_head/head.pt \
 - 测试结果：场景模型测试集宏平均召回率 0.775（Places365 等数据，sunset 无数据）；审美模型 AVA 验证集 SRCC 0.648、PLCC 0.659，众人能分出高下的图片对判断正确率 0.82。
 - 许可：Places365、AVA、Food-101、COCO、RVL-CDIP 都是研究用途数据集，商用前必须换成有授权的数据重新训练。
 
-## 4. LumaVision 与 LumaDepth：六个模型（当前版本）
+## 4. LumaVision 与 LumaDepth：六个模型加取景模型（当前版本）
 
 场景、审美、构图、光线、人像五个模型共用一个冻结的 CLIP ViT-B/32（`vit_base_patch32_clip_224.openai`，整幅画面等比缩放加黑边到 224），每个模型是一个小输出头（LayerNorm → 768→256 → GELU → Dropout → 输出），导出成一个 Core ML 模型 `LumaVision`：取景器里一次推理就得到全部结果。深度单独用预训练的 Depth Anything V2 Small（`LumaDepth`）：在 CPU 上重新训练只会更差，所以没有训练。
 
@@ -84,6 +84,7 @@ python -m hf.coreml_check reference --scene-head runs/scene_head/head.pt \
 | 场景（18 类） | 第 3 节的场景数据 + `Shuai1995/TAD66K…` 的 sunset 主题 | `SceneKind` | 宏平均召回率 0.803，准确率 0.840；日落 1.00、宠物 1.00、文档 1.00、夜景城市 0.42、湖泊倒影 0.65 |
 | 审美 | AVA（第 3 节） | 评分分布 + 由票数推出的偏好对 | SRCC 0.648，偏好对正确率 0.82 |
 | 构图 | `Iceclear/AADB`（10k 张，11 个属性 + 总分）；`chitradrishti/GAIC`（每张图最多 24 个打分裁切，共 29,664 个） | AADB 三分法、平衡、对称、重复、主体、景深等；GAIC 裁切分，训练时加同图内的成对排序损失 | AADB 总分 SRCC 0.666，主体 0.68，景深 0.44，三分法 0.22；GAIC 同图排序 SRCC 0.45，预测最佳裁切在真实前 5 的比例 0.48，所选裁切分数为最佳的 78% |
+| 取景（构图大模型） | `chitradrishti/CPCDataset`（10,797 张，每张 24 个取景 × 6 人比较）、GAIC（1,236 张）、`davanstrien/CropAdvisor-FCDB`（1,493 张专家裁切）、`chitradrishti/cuhk-cropping`（950 张，3 位摄影师）；共 14,476 张照片、172,523 个取景 | 取景分：同一场景的不同取景由人排序；缩放：当前取景到人选取景的线性比例的对数（+ 为该推近）；要更广 / 更紧（≥ 1.25 倍）的概率 | 取景分同图排序 SRCC：GAIC 0.627（旧构图头 0.458），CPC 0.607（旧 0.41），预测最佳取景落在真实前 3 的比例 CPC 0.85、GAIC 0.67；缩放 SRCC 0.626，需要调整时方向正确 88%；“要更广”精确率 0.66、召回率 0.70（阈值 0.6 时精确率约 0.70）；“要更紧”很少有把握（召回率接近 0） |
 | 光线 | `chaofengc/IQA-PyTorch-Datasets` 的 SPAQ（11,125 张手机照片）、`xyliu6/koniq10k-1024x768`（10,073 张）；TAD66K 的夜景、日落、阳光、阴天、灯光、日间主题 | SPAQ 质量、亮度、色彩、对比、噪点、清晰度；KonIQ 质量；6 种光线条件 | SPAQ 质量 SRCC 0.879（亮度 0.78、噪点 0.79、清晰度 0.87）；KonIQ SRCC 0.824、PLCC 0.841；光线条件准确率 0.889（阳光 0.68 最低） |
 | 人像 | TAD66K 的 portrait、people、family 主题（16,604 张，带主题内审美分）；`MichalMlodawski/closed-open-eyes`（12,000 张 AI 生成人脸，ODC-BY） | 人像审美分；睁眼/闭眼（裁出眼部，模拟 App 的人脸框） | 人像 SRCC 0.558；睁眼在合成测试集上 1.00（真实照片会更难） |
 | 深度 | `depth-anything/Depth-Anything-V2-Small-hf`（Apache-2.0） | — | 未训练；导出时把位置编码固定为 518×392，与 PyTorch 原模型最大差 2.4e-7 |
@@ -93,17 +94,21 @@ python -m hf.download_vision --out /data/luma             # AADB、GAIC、TAD66K
 # --data 同时放第 3 节 download_hf 的数据（场景用）；feats/ 里还要有第 3 节的 aesthetic.npz
 for s in scene aadb gaic koniq spaq tad eyes; do python -m hf.vision_feats $s --data /data/luma --out /data/luma/feats/clip_$s.npz; done
 python -m hf.train_vision --feats /data/luma/feats --out runs/vision --aesthetic runs/aesthetic_head/head.pt
-python -m hf.export_vision --heads runs/vision/vision_heads.pt --out models/LumaVision.mlpackage --compress pal8
+for s in cpc gaic fcdb cuhk; do python -m hf.framing_feats --data /data/luma --out /data/luma/feats --source $s; done
+python -m hf.train_framing --feats /data/luma/feats --out runs/framing --ablation
+python -m hf.export_vision --heads runs/vision/vision_heads.pt --framing runs/framing/framing_head.pt --view-as-crop \
+    --out models/LumaVision.mlpackage --compress pal8
 python -m hf.export_depth --out models/LumaDepth.mlpackage --compress int8
 python -m hf.coreml_check reference --vision-heads runs/vision/vision_heads.pt \
-    --depth depth-anything/Depth-Anything-V2-Small-hf --out models/reference.json
+    --framing runs/framing/framing_head.pt --view-as-crop --depth depth-anything/Depth-Anything-V2-Small-hf --out models/reference.json
 ```
 
 - 训练集、验证集、测试集：AADB、GAIC、KonIQ、TAD66K 用官方划分（GAIC 训练集再按图片哈希分出 12% 做验证）；SPAQ 的 ratio802 划分只有训练、验证两部分，验证部分（20%）当测试集用，训练集再留 10% 做验证；其余按 key 哈希划分。每个输出头在验证集上选最好的一轮，最后只在测试集上评一次。完整结果在 `models/LumaVision.metrics.json`。
 - 回归目标按训练集标准化（标准分），所以各输出头可以直接加权融合；融合公式见 `LumaApple/LumaModelRunners.swift` 的 `fusedZ`。
 - 4 核 CPU 上：提取特征约 2 小时（12 万多张图），训练全部输出头约 1.5 分钟。
-- **局限**：骨干网络冻结，构图模型拿不到“裁切框在原图哪里”的信息，同图裁切排序偏弱；人像审美分来自 TAD66K 众包评分，不是专业摄影师；睁眼数据是合成人脸。要接近专业水平，需要有授权的专业作品集、专家评分和 App 内的真实选择，在 GPU 上做完整微调。
-- 许可：AADB、GAIC、TAD66K、SPAQ 是研究数据集；KonIQ-10k 为 CC BY 4.0；closed-open-eyes 为 ODC-BY；Depth Anything V2 Small 为 Apache-2.0。商用前要逐一核对，换成有授权的数据重新训练。
+- **取景模型怎么训练**（`hf/framing_feats.py`、`hf/train_framing.py`）：每张照片取整幅、人工标注的取景和若干“相机形状”（4:3、3:2、16:9、1:1）的合成取景（从人选取景的一半到 2.5 倍），每个取景单独过冻结骨干，保留类别 token 和 7×7 图块 token 平均成的 3×3 格子（模型能看到东西在画面哪里，这是旧构图头没有的）。上面是一个 2 层、256 宽的小 Transformer，四个输出：取景分（同图成对排序损失）、缩放（Huber 回归）、更广/保持/更紧三分类，外加不导出的“人选取景中心在哪”辅助目标。取景太小时不放大（长边至少 200 像素），以免模型靠模糊程度判断缩放。整幅照片的权重 ×3，因为相机画面最像整幅照片，而它们只占取景的 1/12：不加权时模型对整幅照片偏向“该拉远”，加权后“要更广”在整幅照片上只触发 3.5%。只用类别 token 的对照版本（第一轮设置）：缩放一样好（0.624），取景分差不少（GAIC 0.537），所以图块格子主要帮了取景排序。导出时取景分替换 `composition[0]`（拍后裁切选择用它），四个值另作 `framing` 输出给镜头选择用。4 核 CPU 上提取特征约 70 分钟，训练约 12 分钟。指标在 `models/LumaFraming.metrics.json`。
+- **局限**：骨干网络冻结；取景数据来自已经拍好的照片，标注只能表达“在这张照片里怎么裁”，所以模型几乎学不到“比整张照片更紧很多”（长焦那种推近），“要更紧”的判断很弱，长焦主要还是靠 App 自己的推近；真实相机画面（尤其超广角的畸变边缘）和这些照片有差距，没有在真机上验证；人像审美分来自 TAD66K 众包评分，不是专业摄影师；睁眼数据是合成人脸。要接近专业水平，需要有授权的专业作品集、专家评分和 App 内的真实选择，在 GPU 上做完整微调。
+- 许可：AADB、GAIC、TAD66K、SPAQ、CPC、FCDB 和 CUHK/MSR 裁切数据集是研究数据集（MSR 许可禁止再分发和商用）；KonIQ-10k 为 CC BY 4.0；closed-open-eyes 为 ODC-BY；Depth Anything V2 Small 为 Apache-2.0。商用前要逐一核对，换成有授权的数据重新训练。
 
 ## 数据格式
 

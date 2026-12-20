@@ -56,6 +56,7 @@
 
 #import "LumaFixCommon.h"
 #import "LumaModels.h"
+#import "LumaLens.h"
 #import "LumaPolicy.h"
 
 #if __has_feature(objc_arc)
@@ -260,11 +261,15 @@ static BOOL CopyOutput(NSArray *results, NSString *name, float *dst, NSUInteger 
 }
 
 static BOOL ParseVision(NSArray *results, LumaVisionOut *out) {
-    return CopyOutput(results, @"scene", out->scene, LUMA_SCENES) &&
-           CopyOutput(results, @"aesthetic", out->aesthetic, 3) &&
-           CopyOutput(results, @"composition", out->composition, 8) &&
-           CopyOutput(results, @"lighting", out->lighting, 14) &&
-           CopyOutput(results, @"portrait", out->portrait, 2);
+    BOOL ok = CopyOutput(results, @"scene", out->scene, LUMA_SCENES) &&
+              CopyOutput(results, @"aesthetic", out->aesthetic, 3) &&
+              CopyOutput(results, @"composition", out->composition, 8) &&
+              CopyOutput(results, @"lighting", out->lighting, 14) &&
+              CopyOutput(results, @"portrait", out->portrait, 2);
+    // Optional (models exported before the framing head have none).
+    if (ok && !CopyOutput(results, @"framing", out->framing, 4))
+        for (int i = 0; i < 4; i++) out->framing[i] = NAN;
+    return ok;
 }
 
 static VNCoreMLRequest *VisionRequest(VNCoreMLModel *model) {
@@ -330,6 +335,7 @@ static void SubmitLive(CGImageRef frame) {
                 people = luma_tracker_people(&gTracker, now);
             }
             os_unfair_lock_unlock(&gPolicyLock);
+            if (ok) LLObserve(v.framing);
             if (people > 0.6f) PrefetchDepth();  // a portrait is likely next
         }
     });
@@ -477,6 +483,7 @@ BOOL LMPerform(id handler, NSArray *requests, NSError **error, BOOL (^perform)(N
         luma_sched_end(&gLive, started, Now(), parsed);
         if (parsed) luma_tracker_update(&gTracker, v.scene, started);
         os_unfair_lock_unlock(&gPolicyLock);
+        if (parsed) LLObserve(v.framing);
     }
     if (still) {
         BOOL parsed = ok && ParseVision(still.results, &v);
@@ -760,13 +767,16 @@ static void LogStats(BOOL force) {
     if (!changed && !force) return;
     NSProcessInfo *p = [NSProcessInfo processInfo];
     double interval = luma_sched_interval(&l, (int)p.thermalState, p.isLowPowerModeEnabled);
+    unsigned holds, switches;
+    int lens;
+    LLStats(&holds, &switches, &lens);
     os_log(gLumaLog,
            "LumaFix stats: live %u runs %.0f ms (interval %.0f ms, skipped %u busy %u early, %u failed), "
            "scene group %d; still %u %.0f ms; faces %u %.0f ms; depth %u %.0f ms, %u cache hits; "
-           "thermal %ld lowPower %d",
+           "lens %d (%u switches, %u holds); thermal %ld lowPower %d",
            l.runs, l.latency * 1000, interval * 1000, l.skipped_busy, l.skipped_early, l.failures, decision,
-           s.runs, s.latency * 1000, f.runs, f.latency * 1000, d.runs, d.latency * 1000, hits,
-           (long)p.thermalState, (int)p.isLowPowerModeEnabled);
+           s.runs, s.latency * 1000, f.runs, f.latency * 1000, d.runs, d.latency * 1000, hits, lens, switches,
+           holds, (long)p.thermalState, (int)p.isLowPowerModeEnabled);
 }
 
 static void StartTimers(void) {
@@ -793,6 +803,7 @@ static void ObserveLifecycle(void) {
                     os_unfair_lock_lock(&gPolicyLock);
                     luma_tracker_reset(&gTracker);
                     os_unfair_lock_unlock(&gPolicyLock);
+                    LLReset();
                     int generation = atomic_fetch_add(&gBackgroundGeneration, 1) + 1;
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kBackgroundRelease * NSEC_PER_SEC)),
                                    gLoadQueue, ^{
@@ -841,9 +852,11 @@ static void SelfTest(void) {
             int top = 0;
             for (int i = 1; i < LUMA_SCENES; i++) if (v.scene[i] > v.scene[top]) top = i;
             os_log(gLumaLog, "LumaFix selftest: vision ok %.0f ms, scene #%d %.2f, aesthetic %.2f, crop z %.2f, "
-                   "light z %.2f, portrait z %.2f, eyes %.2f, fused(apple 0) %.3f", ms, top, v.scene[top],
+                   "light z %.2f, portrait z %.2f, eyes %.2f, fused(apple 0) %.3f, framing view %.2f zoom %.2f "
+                   "wider %.2f tighter %.2f", ms, top, v.scene[top],
                    v.aesthetic[0], v.composition[0], v.lighting[0], v.portrait[0], v.portrait[1],
-                   luma_fused_score(0, &v));
+                   luma_fused_score(0, &v), v.framing[0], v.framing[1], v.framing[2], v.framing[3]);
+            if (!isfinite(v.framing[0])) os_log_error(gLumaLog, "LumaFix selftest: framing FAILED (no output)");
         } else {
             os_log_error(gLumaLog, "LumaFix selftest: vision FAILED");
         }

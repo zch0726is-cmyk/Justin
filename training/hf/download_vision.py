@@ -18,8 +18,11 @@ Layout written under --out (what hf.vision_feats expects):
     eyes/        MichalMlodawski/closed-open-eyes: files 1-60 are closed eyes,
                  1201-1260 open eyes (the files are sorted by label)
     depth_small/ depth-anything/Depth-Anything-V2-Small-hf (Apache-2.0)
+    cpc/         chitradrishti/CPCDataset (Comparative Photo Composition, 10.8k photos)
+    cuhk/        chitradrishti/cuhk-cropping (CUHK/MSR image cropping, 950 photos; MSR research licence)
+    fcdb/        davanstrien/CropAdvisor-FCDB (Flickr Cropping Database, 1.5k photos)
 
-Licences: AADB, GAIC, TAD66K and SPAQ are research datasets; KonIQ-10k is
+Licences: AADB, GAIC, TAD66K, SPAQ, CPC, CUHK/MSR cropping and FCDB are research datasets; KonIQ-10k is
 CC BY 4.0; closed-open-eyes is ODC-BY (synthetic faces); Depth Anything V2
 Small is Apache-2.0. Check each before any commercial use.
 """
@@ -47,6 +50,10 @@ SNAPSHOTS = {
                  ["meta_info_KonIQ10kDataset.csv", "meta_info_SPAQDataset.csv"]),
     "eyes": ("MichalMlodawski/closed-open-eyes", "dataset", ["README.md"] + EYES_FILES),
     "depth_small": ("depth-anything/Depth-Anything-V2-Small-hf", "model", ["*.json", "*.safetensors", "*.md"]),
+    # framing (hf/framing_feats.py): CPC 24 views x 6 raters, CUHK 3 photographers' crops, FCDB expert crops
+    "cpc": ("chitradrishti/CPCDataset", "dataset", ["CPCDataset.tar.gz"]),
+    "cuhk": ("chitradrishti/cuhk-cropping", "dataset", ["cuhk_cropping.zip"]),
+    "fcdb": ("davanstrien/CropAdvisor-FCDB", "dataset", ["README.md", "data/*.parquet"]),
 }
 TAD_REPO = "Shuai1995/TAD66K_for_Image_Aesthetics_Assessment"
 

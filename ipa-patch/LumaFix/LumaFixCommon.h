@@ -3,8 +3,12 @@
 
 #import <Foundation/Foundation.h>
 #import <os/log.h>
+#import <mach-o/loader.h>
 
 extern os_log_t gLumaLog;
+
+/// The main executable's Mach-O header (its load address), NULL before LumaFix starts.
+const struct mach_header *LumaAppHeader(void);
 
 /// True when `returnAddress` lies in the main executable (the app's own code).
 BOOL LumaCalledFromApp(const void *returnAddress);

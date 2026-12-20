@@ -17,6 +17,12 @@ Input "image": 224 x 224 RGB, letterboxed by Vision (.scaleFit), scaled 1/255
                      artificial, daylight
   portrait     [2]   z: portrait aesthetics (TAD66K); probability eyes open
                      (meaningful on a face crop)
+  framing      [4]   (with --framing) view score z (framings of the same
+                     scene ranked by people, CPC + GAIC); zoom = log of the
+                     linear scale change to the framing people chose, + =
+                     tighter; P(>= 1.25x wider); P(>= 1.25x tighter)
+                     (hf/train_framing.py). With --view-as-crop the view
+                     score also replaces composition[0].
 
 "z" = standard score against the head's training labels. LumaFix
 (ipa-patch/LumaFix/LumaModels.m) reads these indices; keep them in step.
@@ -35,9 +41,10 @@ from hf.train_vision import COMPOSITION_ATTRS, mlp  # noqa: E402
 
 SIZE = 224
 OUTPUTS = ["scene", "aesthetic", "composition", "lighting", "portrait"]
+CELLS = [(0, 3), (2, 5), (4, 7)]  # hf/framing_feats.py
 
 
-def build(heads_path: Path):
+def build(heads_path: Path, framing_path: Path | None = None, view_as_crop: bool = False):
     import timm
     import torch
     import torch.nn as nn
@@ -49,10 +56,17 @@ def build(heads_path: Path):
     aadb_attrs = ck["aadb_attrs"]
     n = ck["norms"]
 
+    fr = torch.load(framing_path, map_location="cpu", weights_only=False) if framing_path else None
+
     class LumaVision(nn.Module):
         def __init__(self):
             super().__init__()
             self.backbone = backbone
+            if fr is not None:
+                from hf.train_framing import build_head
+                self.framing = build_head(width=fr["width"], layers=fr["layers"], tokens=fr["tokens"])
+                self.framing.load_state_dict(fr["state"])
+                self.view_mu, self.view_sd = float(fr["view_mu"]), float(fr["view_sd"])
             self.scene = scene_head(dim)
             self.aesthetic = AestheticHead.build(dim)
             self.aadb = mlp(dim, len(aadb_attrs))
@@ -70,7 +84,8 @@ def build(heads_path: Path):
             self.light_idx = aadb_attrs.index("Light")
 
         def forward(self, x):  # x in [0, 1]
-            f = self.backbone((x - self.mean) / self.std)
+            t = self.backbone.forward_features((x - self.mean) / self.std)  # B x 50 x 768
+            f = t[:, 0]  # the pooled feature (class token) every head was trained on
             scene = torch.softmax(self.scene(f), -1)
             dist, pref = self.aesthetic(f)
             score = (dist * self.bins).sum(-1, keepdim=True)
@@ -80,7 +95,18 @@ def build(heads_path: Path):
             lighting = torch.cat([a[:, self.light_idx:self.light_idx + 1], self.spaq(f), self.koniq(f),
                                   torch.softmax(self.light_class(f), -1)], -1)
             portrait = torch.cat([self.portrait(f), torch.sigmoid(self.eyes(f))], -1)
-            return scene, aesthetic, composition, lighting, portrait
+            if fr is None:
+                return scene, aesthetic, composition, lighting, portrait
+            g = t[:, 1:].reshape(t.shape[0], 7, 7, t.shape[-1])
+            cells = [g[:, r0:r1, c0:c1].mean((1, 2)) for r0, r1 in CELLS for c0, c1 in CELLS]
+            tok = torch.stack([f] + cells, 1)
+            view, zoom, logits, _ = self.framing(tok)
+            view = (view - self.view_mu) / self.view_sd
+            p = torch.softmax(logits, -1)
+            framing = torch.stack([view, zoom, p[:, 0], p[:, 2]], -1)
+            if view_as_crop:
+                composition = torch.cat([view.unsqueeze(-1), composition[:, 1:]], -1)
+            return scene, aesthetic, composition, lighting, portrait, framing
 
     m = LumaVision()
     for name, state in ck["heads"].items():
@@ -88,30 +114,33 @@ def build(heads_path: Path):
     return m.eval(), ck
 
 
-def export(heads: Path, out: Path, mode: str) -> dict:
+def export(heads: Path, out: Path, mode: str, framing: Path | None = None, view_as_crop: bool = False) -> dict:
     import coremltools as ct
     import torch
 
-    model, ck = build(heads)
+    model, ck = build(heads, framing, view_as_crop)
+    outputs = OUTPUTS + (["framing"] if framing else [])
     example = torch.rand(1, 3, SIZE, SIZE)
     prog = torch.export.export(model, (example,)).run_decompositions({})
     image = ct.ImageType(name="image", shape=(1, 3, SIZE, SIZE), scale=1 / 255.0, color_layout=ct.colorlayout.RGB)
-    mlmodel = ct.convert(prog, inputs=[image], outputs=[ct.TensorType(name=o) for o in OUTPUTS],
+    mlmodel = ct.convert(prog, inputs=[image], outputs=[ct.TensorType(name=o) for o in outputs],
                          convert_to="mlprogram", minimum_deployment_target=ct.target.iOS18,
                          compute_precision=ct.precision.FLOAT16)
     if mode != "fp16":
         mlmodel = compress(mlmodel, mode)
-    mlmodel.short_description = ("LumaVision: one CLIP ViT-B/32 pass -> scene, aesthetic, composition, "
-                                 "lighting, portrait (see training/hf/export_vision.py for the layout)")
+    mlmodel.short_description = ("LumaVision: one CLIP ViT-B/32 pass -> " + ", ".join(outputs) +
+                                 " (see training/hf/export_vision.py for the layout)")
     mlmodel.author = "Luma training/hf (frozen backbone + trained heads)"
     meta = mlmodel.user_defined_metadata
     meta["backbone"] = ck["backbone"]
     meta["scene_classes"] = ",".join(ck["scene_classes"])
     meta["light_classes"] = ",".join(ck["light_classes"])
     meta["input"] = "224x224 RGB, letterbox (.scaleFit)"
+    if framing:
+        meta["framing"] = "view z, zoom log (+ tighter), P(wider), P(tighter)" + ("; composition[0] = view z" if view_as_crop else "")
     mlmodel.save(str(out))
     size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
-    return {"out": str(out), "megabytes": round(size / 1e6, 1), "compression": mode, "outputs": OUTPUTS}
+    return {"out": str(out), "megabytes": round(size / 1e6, 1), "compression": mode, "outputs": outputs}
 
 
 def main(argv: list[str]) -> int:
@@ -119,8 +148,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--heads", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--compress", choices=["fp16", "int8", "pal8", "pal6g", "pal6"], default="pal8")
+    ap.add_argument("--framing", type=Path, help="framing_head.pt from hf/train_framing.py")
+    ap.add_argument("--view-as-crop", action="store_true", help="the framing view score replaces composition[0]")
     args = ap.parse_args(argv)
-    print(json.dumps(export(args.heads, args.out, args.compress), indent=1))
+    print(json.dumps(export(args.heads, args.out, args.compress, args.framing, args.view_as_crop), indent=1))
     return 0
 
 

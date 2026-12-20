@@ -11,7 +11,8 @@
 //      If the app bundle contains LumaVision.mlmodelc (training/hf), its scene
 //      head decides the group when it is confident; e.g. an indoor frame keeps
 //      no scenery keywords at all. The other models (aesthetic, composition,
-//      lighting, portrait, depth) and their scheduling are in LumaModels.m.
+//      lighting, portrait, depth) and their scheduling are in LumaModels.m;
+//      the lens policy of the AI framing is in LumaLens.m.
 //   2. Capture       plain -[AVCapturePhotoSettings init] and the RAW+processed
 //      constructor use HEVC instead of JPEG (10-bit, P3, HDR gain map from the
 //      camera pipeline; "keep original" saves that file untouched).
@@ -36,6 +37,7 @@
 #include "LumaLabels.h"
 #import "LumaFixCommon.h"
 #import "LumaModels.h"
+#import "LumaLens.h"
 
 #if __has_feature(objc_arc)
 #error "LumaFix.m must be compiled with -fno-objc-arc"
@@ -48,6 +50,8 @@ static const struct mach_header *gAppHeader;
 /// True when the hooked method was called from the main executable, so
 /// Apple's own internal calls are left alone. `objc_msgSend` tail-calls the
 /// IMP, so the return address is the app's call site.
+const struct mach_header *LumaAppHeader(void) { return gAppHeader; }
+
 BOOL LumaCalledFromApp(const void *returnAddress) {
     Dl_info info;
     if (!gAppHeader || !dladdr(returnAddress, &info)) return NO;
@@ -240,8 +244,9 @@ __attribute__((constructor)) static void LumaFixInstall(void) {
                               (IMP)Luma_createCGImage);
 
         LMInstall();
-        os_log(gLog, "LumaFix active: labels=%d sceneModel=%d capture=%d context=%d export=%d",
+        LLInstall();
+        os_log(gLog, "LumaFix active: labels=%d sceneModel=%d capture=%d context=%d export=%d lens=%d",
                gIdentifier && gResults, LMVisionBundled() && gPerform != NULL, gSettingsInit && gRawSettings,
-               gContextInit != NULL, gCreateCGImage != NULL);
+               gContextInit != NULL, gCreateCGImage != NULL, LLArmed());
     }
 }
