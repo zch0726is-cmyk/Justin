@@ -63,6 +63,9 @@ int main(void) {
     expect("street_sign", LUMA_CAT_CITY);
     expect("bridge", LUMA_CAT_CITY);
     expect("people", LUMA_CAT_NONE);
+    expect("husky", LUMA_CAT_NONE);
+    expect("computer_tower", LUMA_CAT_NONE);
+    expect("clock_tower", LUMA_CAT_CITY);
     expect("outdoor", LUMA_CAT_NONE);
 
     CHECK(strcmp(canon("beaches"), "beach") == 0, "beaches → %s", canon("beaches"));

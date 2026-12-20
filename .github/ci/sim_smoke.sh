@@ -7,22 +7,21 @@ report=build/logs/sim_report.txt
 mkdir -p build/logs build/sim
 : > "$report"
 
-runtime=$(xcrun simctl list runtimes -j | python3 -c '
+read -r runtime devtype < <(xcrun simctl list runtimes -j | python3 -c '
 import json, sys
 rs = [r for r in json.load(sys.stdin)["runtimes"]
       if r.get("platform") == "iOS" and r.get("isAvailable")
       and int(r["version"].split(".")[0]) >= 26]
 rs.sort(key=lambda r: [int(x) for x in r["version"].split(".")])
-print(rs[-1]["identifier"] if rs else "")')
-if [ -z "$runtime" ]; then
-  echo "skipped: no iOS 26+ simulator runtime on this runner (the app requires iOS 26)" | tee -a "$report"
+if rs:
+    phones = [d["identifier"] for d in rs[-1].get("supportedDeviceTypes", [])
+              if d.get("productFamily") == "iPhone" or "iPhone" in d.get("name", "")]
+    print(rs[-1]["identifier"], phones[-1] if phones else "")')
+if [ -z "${runtime:-}" ] || [ -z "${devtype:-}" ]; then
+  echo "skipped: no iOS 26+ simulator runtime with an iPhone device type (the app requires iOS 26)" | tee -a "$report"
   xcrun simctl list runtimes | tee -a "$report"
   exit 0
 fi
-devtype=$(xcrun simctl list devicetypes -j | python3 -c '
-import json, sys
-ds = [d["identifier"] for d in json.load(sys.stdin)["devicetypes"] if "iPhone" in d["name"]]
-print(ds[-1])')
 echo "runtime: $runtime device: $devtype" | tee -a "$report"
 udid=$(xcrun simctl create luma-smoke "$devtype" "$runtime")
 xcrun simctl boot "$udid"

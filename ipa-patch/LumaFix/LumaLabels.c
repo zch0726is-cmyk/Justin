@@ -21,6 +21,8 @@ static const Override kOverrides[] = {
     {"skyscraper", "tall_building"},
     {"skyline", "cityscape"},
     {"water_tower", "tower_building"},
+    {"computer_tower", "computer"},
+    {"christmas_tree", "decoration"},
     // indoor / objects that contain scenery words
     {"houseplant", "potted_greenery"},
     {"potted_plant", "potted_greenery"},
