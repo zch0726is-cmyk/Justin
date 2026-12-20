@@ -9,3 +9,4 @@ data/
 build/
 !training/models/
 !training/models/*.mlpackage
+!training/models/heads/*.pt
