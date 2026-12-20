@@ -86,10 +86,16 @@ jobs:
             build/vision_taxonomy > build/logs/vision_taxonomy.txt; s=$?; cat build/logs/vision_taxonomy.txt; exit $s'
           python3 .github/ci/annotate.py notice "Vision taxonomy" build/logs/vision_taxonomy.txt
 
+      - uses: actions/setup-python@v5
+        id: py312
+        if: hashFiles('training/models/reference.json') != ''
+        with:
+          python-version: "3.12"  # coremltools ships its native runtime for this version
+
       - name: Core ML models vs PyTorch
         if: hashFiles('training/models/reference.json') != ''
         run: |
-          python3 -m venv build/cmlenv
+          "${{ steps.py312.outputs.python-path }}" -m venv build/cmlenv
           build/cmlenv/bin/pip install -q coremltools numpy pillow
           .github/ci/step.sh "Core ML check" build/cmlenv/bin/python training/hf/coreml_check.py verify --models training/models
           python3 .github/ci/annotate.py notice "Core ML check" build/logs/Core_ML_check.log
