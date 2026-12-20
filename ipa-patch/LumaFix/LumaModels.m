@@ -314,7 +314,7 @@ static void RefineFaces(VNRequest *qualityRequest, BOOL (^perform)(NSArray *, NS
     if (!perform(requests, &error)) return;
     for (NSUInteger i = 0; i < requests.count; i++) {
         float portrait[2];
-        if (!CopyOutput([requests[i] results], @"portrait", portrait, 2)) continue;
+        if (!CopyOutput(((VNRequest *)requests[i]).results, @"portrait", portrait, 2)) continue;
         VNFaceObservation *face = targets[i];
         float q = OriginalFaceQuality(face).floatValue;
         // Closed eyes pull the quality down hard; open eyes leave Apple's value.
@@ -390,9 +390,10 @@ static CIImage *EstimatedDisparity(CIImage *main) {
     BOOL portrait = ext.size.height > ext.size.width;
     CIImage *input = [main imageByApplyingTransform:CGAffineTransformMakeTranslation(-ext.origin.x, -ext.origin.y)];
     if (portrait) input = [input imageByApplyingCGOrientation:kCGImagePropertyOrientationRight];
-    CGRect in = input.extent;
-    input = [input imageByApplyingTransform:CGAffineTransformMakeTranslation(-in.origin.x, -in.origin.y)];
-    input = [input imageByApplyingTransform:CGAffineTransformMakeScale(kDepthW / in.size.width, kDepthH / in.size.height)];
+    CGRect inExt = input.extent;
+    input = [input imageByApplyingTransform:CGAffineTransformMakeTranslation(-inExt.origin.x, -inExt.origin.y)];
+    input = [input imageByApplyingTransform:CGAffineTransformMakeScale(kDepthW / inExt.size.width,
+                                                                       kDepthH / inExt.size.height)];
 
     CVPixelBufferRef rgb = NewBuffer(kDepthW, kDepthH, kCVPixelFormatType_32BGRA);
     if (!rgb) return nil;
