@@ -68,10 +68,10 @@ def reference(scene_head: Path, aesthetic_head: Path, out: Path) -> None:
     print(f"wrote {out}")
 
 
-def verify(models: Path) -> int:
+def verify(models: Path, reference_path: Path | None = None) -> int:
     import coremltools as ct
 
-    ref = json.loads((models / "reference.json").read_text())
+    ref = json.loads((reference_path or models / "reference.json").read_text())
     ims = images()
     failures = []
 
@@ -84,6 +84,8 @@ def verify(models: Path) -> int:
         want_vec = np.array(want)
         agree += int(got_vec.argmax() == want_vec.argmax())
         worst = max(worst, float(np.abs(got_vec - want_vec).max()))
+        print(f"  scene: coreml {classes[got_vec.argmax()]} {got_vec.max():.3f} | "
+              f"torch {classes[want_vec.argmax()]} {want_vec.max():.3f}")
     print(f"LumaScene: top-1 agreement {agree}/{len(ims)}, max prob diff {worst:.3f}")
     if agree < SCENE_TOP1_MIN_AGREEMENT or worst > SCENE_PROB_TOL:
         failures.append("LumaScene differs from PyTorch")
@@ -92,6 +94,7 @@ def verify(models: Path) -> int:
     worst_s, worst_p = 0.0, 0.0
     for im, s, p in zip(ims, ref["aesthetic"]["score"], ref["aesthetic"]["preference"]):
         out = aes.predict({"image": im})
+        print(f"  aesthetic: coreml {float(np.ravel(out['score'])[0]):.3f} | torch {s:.3f}")
         worst_s = max(worst_s, abs(float(np.ravel(out["score"])[0]) - s))
         worst_p = max(worst_p, abs(float(np.ravel(out["preference"])[0]) - p))
     print(f"LumaAesthetic: max score diff {worst_s:.3f}, max preference diff {worst_p:.3f}")
@@ -112,11 +115,12 @@ def main(argv: list[str]) -> int:
     r.add_argument("--out", type=Path, required=True)
     v = sub.add_parser("verify")
     v.add_argument("--models", type=Path, required=True)
+    v.add_argument("--reference", type=Path, help="default: <models>/reference.json")
     args = ap.parse_args(argv)
     if args.cmd == "reference":
         reference(args.scene_head, args.aesthetic_head, args.out)
         return 0
-    return verify(args.models)
+    return verify(args.models, args.reference)
 
 
 if __name__ == "__main__":

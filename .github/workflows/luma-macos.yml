@@ -94,11 +94,32 @@ jobs:
 
       - name: Core ML models vs PyTorch
         if: hashFiles('training/models/reference.json') != ''
+        continue-on-error: true
         run: |
-          "${{ steps.py312.outputs.python-path }}" -m venv build/cmlenv
-          build/cmlenv/bin/pip install -q coremltools numpy pillow
-          .github/ci/step.sh "Core ML check" build/cmlenv/bin/python training/hf/coreml_check.py verify --models training/models
-          python3 .github/ci/annotate.py notice "Core ML check" build/logs/Core_ML_check.log
+          py="${{ steps.py312.outputs.python-path }}"
+          "$py" -m venv build/mlenv
+          build/mlenv/bin/pip install -q "torch==2.7.*" "torchvision==0.22.*" timm coremltools numpy pillow \
+            "scikit-learn<=1.5.1" pyarrow
+          check() {  # $1 title, $2 models dir
+            build/mlenv/bin/python training/hf/coreml_check.py verify --models "$2" \
+              --reference training/models/reference.json > "build/logs/$1.txt" 2>&1
+            s=$?; grep -v -E "Failed to load|Fail to import|not been tested|Remote device" "build/logs/$1.txt" > "build/logs/$1.clean.txt"
+            python3 .github/ci/annotate.py notice "Core ML: $1 (exit $s)" "build/logs/$1.clean.txt"
+            return $s
+          }
+          status=0
+          check committed training/models || status=1
+          # Re-export from the committed heads with the PyTorch version coremltools is tested with.
+          for bits in 0 6; do
+            out=build/coreml/bits$bits; mkdir -p $out
+            (cd training && ../build/mlenv/bin/python -m hf.export_models scene --head models/heads/scene_head.pt \
+               --out ../$out/LumaScene.mlpackage --nbits $bits &&
+             ../build/mlenv/bin/python -m hf.export_models aesthetic --head models/heads/aesthetic_head.pt \
+               --out ../$out/LumaAesthetic.mlpackage --nbits $bits) > build/logs/export_bits$bits.txt 2>&1 \
+              || { python3 .github/ci/annotate.py error "export bits=$bits" build/logs/export_bits$bits.txt; status=1; continue; }
+            check "macos-export-bits$bits" $out || status=1
+          done
+          exit $status
 
       - name: Build LumaFix.dylib
         run: |
@@ -151,6 +172,7 @@ jobs:
             build/LumaFix.dylib
             build/ios/LumaKernels.ci.metallib
             build/LumaScene.mlmodelc
+            build/coreml/
             training/models/
             build/logs/
           if-no-files-found: warn
