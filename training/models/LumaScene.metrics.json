@@ -1,0 +1,104 @@
+{
+ "backbone": "convnext_nano.in12k_ft_in1k",
+ "n_train": 23193,
+ "n_val": 2715,
+ "n_test": 1372,
+ "classes_without_data": [
+  "sunset"
+ ],
+ "val": {
+  "accuracy": 0.7900552486187845,
+  "macro_recall": 0.7885150116831297,
+  "recall": {
+   "portrait": 0.823076923076923,
+   "group": 0.7222222222222222,
+   "food": 0.9481865284974094,
+   "architecture": 0.83,
+   "street": 0.75,
+   "nightCity": 0.6190476190476191,
+   "mountain": 0.7040816326530612,
+   "coast": 0.7596153846153846,
+   "lakeReflection": 0.5824742268041238,
+   "forest": 0.7475247524752475,
+   "snow": 0.8766519823788547,
+   "sky": 0.6455696202531646,
+   "flower": 0.7982456140350878,
+   "pet": 0.981651376146789,
+   "indoor": 0.8434343434343434,
+   "document": 1.0,
+   "general": 0.772972972972973
+  },
+  "confusable_pairs": {
+   "architecture<->sky": 0.013966480446927373,
+   "indoor<->flower": 0.0,
+   "food<->flower": 0.003257328990228013,
+   "street<->architecture": 0.0703883495145631,
+   "nightCity<->sunset": 0.0,
+   "lakeReflection<->coast": 0.11194029850746269,
+   "portrait<->street": 0.0029239766081871343,
+   "portrait<->mountain": 0.0,
+   "snow<->sky": 0.012987012987012988
+  }
+ },
+ "test": {
+  "accuracy": 0.7762390670553936,
+  "macro_recall": 0.7747731932535474,
+  "recall": {
+   "portrait": 0.6461538461538462,
+   "group": 0.5945945945945946,
+   "food": 0.8695652173913043,
+   "architecture": 0.8202247191011236,
+   "street": 0.6346153846153846,
+   "nightCity": 0.6666666666666666,
+   "mountain": 0.7981651376146789,
+   "coast": 0.7545454545454545,
+   "lakeReflection": 0.5882352941176471,
+   "forest": 0.7450980392156863,
+   "snow": 0.8571428571428571,
+   "sky": 0.7023809523809523,
+   "flower": 0.8405797101449275,
+   "pet": 0.9836065573770492,
+   "indoor": 0.8247422680412371,
+   "document": 1.0,
+   "general": 0.8448275862068966
+  },
+  "confusable_pairs": {
+   "architecture<->sky": 0.028901734104046242,
+   "indoor<->flower": 0.006024096385542169,
+   "food<->flower": 0.0,
+   "street<->architecture": 0.08290155440414508,
+   "nightCity<->sunset": 0.0,
+   "lakeReflection<->coast": 0.12735849056603774,
+   "portrait<->street": 0.0,
+   "portrait<->mountain": 0.0,
+   "snow<->sky": 0.025974025974025976
+  }
+ },
+ "history": [
+  {
+   "epoch": 36,
+   "val_macro_recall": 0.7744399443784183,
+   "val_acc": 0.7834254143646409
+  },
+  {
+   "epoch": 37,
+   "val_macro_recall": 0.773314485680041,
+   "val_acc": 0.7830570902394107
+  },
+  {
+   "epoch": 38,
+   "val_macro_recall": 0.7749138433718357,
+   "val_acc": 0.7837937384898711
+  },
+  {
+   "epoch": 39,
+   "val_macro_recall": 0.7749490029658188,
+   "val_acc": 0.7837937384898711
+  },
+  {
+   "epoch": 40,
+   "val_macro_recall": 0.7749490029658188,
+   "val_acc": 0.7837937384898711
+  }
+ ]
+}

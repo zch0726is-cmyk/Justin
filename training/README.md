@@ -42,6 +42,37 @@ python -m aesthetic.export_aesthetic --checkpoint runs/aesthetic/best.pt --out L
 
 评估指标：评分的 Kendall τ，偏好对准确率（同组、未参与训练的配对）。训练时不做随机裁切，因为裁切会改变构图，而构图正是要打分的对象。
 
+## 3. 快速路径：Hugging Face 数据加 CPU 训练（`hf/`）
+
+不需要 GPU：冻结预训练骨干网络，只训练输出头，在 4 核 CPU 上几十分钟就能跑完。效果不如第 1、2 节的完整微调，但能马上得到可用的 Core ML 模型。仓库里 `training/models/` 下的模型就是这样训练出来的。
+
+| 用途 | Hugging Face 数据集 | 用量 |
+| --- | --- | --- |
+| 场景（风光、城市、室内等） | `ljnlonoljpiljm/places365-256px` | 只按 `taxonomy.PLACES365_MAP` 读取对应类别的行组，每类 600 张；城市类中偏暗的画面标为 nightCity |
+| 美食 | `ethz/food101` | 1 个分片 |
+| 宠物 | `cvdl/oxford-pets` | 1 个分片 |
+| 人像 / 合影 | `detection-datasets/coco` | 按人体框判定：1–2 人且最大框占画面 ≥ 12% 为人像；≥ 3 人且合计 ≥ 15% 为合影 |
+| 文档 | `hadasBublil/rvl_cdip-small-200` | 6 类扫描文档 |
+| 审美 | `trojblue/AVA-aesthetics-10pct-min50-10bins` | AVA 的 10% 子集，每张图 ≥ 50 票，带 10 档票数分布 |
+
+```
+python -m hf.download_hf --out /data/luma-hf                    # 约 7 GB
+python -m hf.build_features scene     --data /data/luma-hf --out feats/scene.npz
+python -m hf.build_features aesthetic --data /data/luma-hf --out feats/aesthetic.npz
+python -m hf.train_heads scene     --feats feats/scene.npz     --out runs/scene_head
+python -m hf.train_heads aesthetic --feats feats/aesthetic.npz --out runs/aesthetic_head --ava /data/luma-hf/ava
+python -m hf.export_models scene     --head runs/scene_head/head.pt     --out models/LumaScene.mlpackage
+python -m hf.export_models aesthetic --head runs/aesthetic_head/head.pt --out models/LumaAesthetic.mlpackage
+python -m hf.coreml_check reference --scene-head runs/scene_head/head.pt \
+    --aesthetic-head runs/aesthetic_head/head.pt --out models/reference.json
+```
+
+- 骨干网络：场景用 `convnext_nano.in12k_ft_in1k`（适合取景时实时运行）；审美用 `vit_base_patch32_clip_224.openai`（CLIP 特征对审美判断效果好，只在拍摄后运行）。
+- “人工偏好”的来源是 AVA 的票数：对每一对图片，用两张图的均分差除以标准误，得到“众人更喜欢 A”的概率，作为 Bradley–Terry 的软标签；票数分不出高下的图片对权重很小。没有用 AI 生成图的偏好数据集，因为它们不是照片。
+- **sunset（日落）没有训练数据**：Hugging Face 上找不到合适的照片集。模型不输出这一类，App 端继续用光度规则（金色光比例）判断。
+- 导出时会核对：导出模型与训练时的计算路径输出一致；macOS CI 会运行 Core ML 预测，与 PyTorch 参考输出比对（`hf/coreml_check.py`）。
+- 许可：Places365、AVA、Food-101、COCO、RVL-CDIP 都是研究用途数据集，商用前必须换成有授权的数据重新训练。
+
 ## 数据格式
 
 见 `luma_train/data.py` 文件头注释（场景、评分、偏好三种 JSONL）。训练、验证、测试按“组”（连拍或同一场景 id）哈希划分，避免近似重复的图片泄漏到验证集。

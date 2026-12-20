@@ -7,6 +7,7 @@ name: luma-macos
 #   - LumaFix.dylib built, the 0.12 IPA patched -> Luma-0.12.1-unsigned.ipa
 #   - label rules checked against Vision's real taxonomy
 #   - launch smoke test of the patched app in the iOS Simulator
+#   - trained Core ML models (training/models) checked against PyTorch
 # Results: the "luma-ipa" artifact and the annotations on the check run.
 
 on:
@@ -18,6 +19,8 @@ on:
       - "ipa-patch/**"
       - ".github/ci/**"
       - ".github/workflows/luma-macos.yml"
+      - "training/models/**"
+      - "training/hf/coreml_check.py"
   workflow_dispatch:
 
 permissions:
@@ -83,13 +86,21 @@ jobs:
             build/vision_taxonomy > build/logs/vision_taxonomy.txt; s=$?; cat build/logs/vision_taxonomy.txt; exit $s'
           python3 .github/ci/annotate.py notice "Vision taxonomy" build/logs/vision_taxonomy.txt
 
+      - name: Core ML models vs PyTorch
+        if: hashFiles('training/models/reference.json') != ''
+        run: |
+          python3 -m venv build/cmlenv
+          build/cmlenv/bin/pip install -q coremltools numpy pillow
+          .github/ci/step.sh "Core ML check" build/cmlenv/bin/python training/hf/coreml_check.py verify --models training/models
+          python3 .github/ci/annotate.py notice "Core ML check" build/logs/Core_ML_check.log
+
       - name: Build LumaFix.dylib
         run: |
           build_dylib() {  # $1 target triple, $2 sdk, $3 output
             xcrun -sdk "$2" clang -target "$1" -isysroot "$(xcrun --sdk "$2" --show-sdk-path)" \
               -dynamiclib -fno-objc-arc -fmodules -O2 -Wall \
               -framework Foundation -framework AVFoundation -framework CoreImage \
-              -framework CoreGraphics -framework Vision \
+              -framework CoreGraphics -framework Vision -framework CoreML \
               -install_name @executable_path/Frameworks/LumaFix.dylib \
               -Iipa-patch/LumaFix ipa-patch/LumaFix/LumaFix.m ipa-patch/LumaFix/LumaLabels.c -o "$3"
           }
@@ -99,11 +110,17 @@ jobs:
             build_dylib arm64-apple-ios15.0-simulator iphonesimulator build/LumaFix-sim.dylib
           codesign -f -s - build/LumaFix.dylib
 
+      - name: Compile scene model
+        if: hashFiles('training/models/LumaScene.mlpackage/Manifest.json') != ''
+        run: .github/ci/step.sh "Compile LumaScene" xcrun coremlcompiler compile training/models/LumaScene.mlpackage build/
+
       - name: Patch IPA
         run: |
+          model=()
+          [ -d build/LumaScene.mlmodelc ] && model=(--model build/LumaScene.mlmodelc)
           .github/ci/step.sh "Patch IPA" python3 ipa-patch/patch_ipa.py \
             --ipa ipa-patch/input/Luma-0.12-unsigned.ipa --dylib build/LumaFix.dylib \
-            --out build/Luma-0.12.1-unsigned.ipa
+            --out build/Luma-0.12.1-unsigned.ipa "${model[@]}"
           {
             cat build/logs/Patch_IPA.log
             echo
@@ -127,6 +144,8 @@ jobs:
             build/Luma-0.12.1-unsigned.ipa
             build/LumaFix.dylib
             build/ios/LumaKernels.ci.metallib
+            build/LumaScene.mlmodelc
+            training/models/
             build/logs/
           if-no-files-found: warn
           retention-days: 30

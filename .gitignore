@@ -7,3 +7,5 @@ data/
 *.mlpackage
 *.pt
 build/
+!training/models/
+!training/models/*.mlpackage

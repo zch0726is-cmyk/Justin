@@ -93,6 +93,20 @@ class BinaryTests(unittest.TestCase):
             with self.assertRaises(P.PatchError):  # output is not a valid input
                 P.patch_ipa(out, Path(tmp) / "again.ipa", dylib)
 
+    def test_model_bundled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dylib = Path(tmp) / "LumaFix.dylib"
+            dylib.write_bytes(b"\xcf\xfa\xed\xfe")
+            model = Path(tmp) / "LumaScene.mlmodelc"
+            model.mkdir()
+            (model / "coremldata.bin").write_bytes(b"x")
+            out = Path(tmp) / "out.ipa"
+            P.patch_ipa(IPA, out, dylib, model=model)
+            with zipfile.ZipFile(out) as z:
+                self.assertIn(f"{P.APP}/LumaScene.mlmodelc/coremldata.bin", z.namelist())
+            with self.assertRaises(P.PatchError):
+                P.patch_ipa(IPA, Path(tmp) / "x.ipa", None, model=model)
+
 
 if __name__ == "__main__":
     unittest.main()
