@@ -9,7 +9,7 @@ import LumaCore
 
 struct FrameAnalysis: Sendable {
     var evidence: SceneEvidence
-    var people: [Person]
+    var people: [LumaCore.Person]
     var spatial: SpatialInput
 }
 
@@ -43,7 +43,7 @@ final class VisionAnalyzer: @unchecked Sendable {
         try? handler.perform(requests)
 
         // Labels: keep all with their confidence; matching happens in LumaCore.
-        let labels = (classify.results ?? []).prefix(30).map { Label($0.identifier, Double($0.confidence)) }
+        let labels = (classify.results ?? []).prefix(30).map { LumaCore.Label($0.identifier, Double($0.confidence)) }
 
         let faceInfos: [FaceInfo] = (faces.results ?? []).map {
             FaceInfo(box: topLeft($0.boundingBox),
@@ -61,15 +61,15 @@ final class VisionAnalyzer: @unchecked Sendable {
         subject.salient = salient.max { $0.area < $1.area }
         subject.petBoxes = pets
 
-        let people = (pose.results ?? []).map { obs -> Person in
-            var joints: [Joint: Keypoint] = [:]
+        let people = (pose.results ?? []).map { obs -> LumaCore.Person in
+            var joints: [LumaCore.Joint: LumaCore.Keypoint] = [:]
             if let pts = try? obs.recognizedPoints(.all) {
                 for (name, p) in pts {
                     guard let j = Self.joints[name] else { continue }
-                    joints[j] = Keypoint(NPoint(Double(p.location.x), 1 - Double(p.location.y)), Double(p.confidence))
+                    joints[j] = LumaCore.Keypoint(NPoint(Double(p.location.x), 1 - Double(p.location.y)), Double(p.confidence))
                 }
             }
-            var person = Person(joints: joints)
+            var person = LumaCore.Person(joints: joints)
             // Attach the face whose box contains the nose (or the nearest one).
             if let nose = person.j(.nose) {
                 person.face = faceInfos.min { $0.box.center.distance(to: nose) < $1.box.center.distance(to: nose) }
@@ -78,7 +78,7 @@ final class VisionAnalyzer: @unchecked Sendable {
         }
 
         var spatial = SpatialInput()
-        let personBoxes = people.compactMap(\.box)
+        let personBoxes = people.compactMap { (p: LumaCore.Person) -> NRect? in p.box }
         spatial.subject = personBoxes.isEmpty ? subject.salient : personBoxes.reduce(NRect.zero) { $0.union($1) }
         spatial.faces = subject.faces
         spatial.salientRegions = salient
@@ -97,7 +97,7 @@ final class VisionAnalyzer: @unchecked Sendable {
     }
 
     /// Explicit mapping: Vision's raw keys are not plain names ("left_shoulder_1_joint", …).
-    private static let joints: [VNHumanBodyPoseObservation.JointName: Joint] = [
+    private static let joints: [VNHumanBodyPoseObservation.JointName: LumaCore.Joint] = [
         .nose: .nose, .leftEye: .leftEye, .rightEye: .rightEye, .leftEar: .leftEar, .rightEar: .rightEar,
         .neck: .neck, .leftShoulder: .leftShoulder, .rightShoulder: .rightShoulder,
         .leftElbow: .leftElbow, .rightElbow: .rightElbow, .leftWrist: .leftWrist, .rightWrist: .rightWrist,
