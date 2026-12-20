@@ -14,7 +14,7 @@ docs/          逆向分析报告与本指南
 ## 1. 加入工程
 
 1. Xcode → File → Add Package Dependencies → Add Local → 选 `LumaCore/`，加到 App target。
-2. 把 `LumaApple/*.swift` 和 `LumaApple/LumaKernels.ci.metal` 拖进 App target。
+2. 把 `LumaApple/*.swift` 和 `LumaApple/LumaKernels.ci.metal` 拖进 App target（`HighFidelityDeveloper` 需要 iOS 18 及以上，原 App 最低 iOS 26，满足）。
 3. Core Image Metal 内核构建规则（`HighFidelityDeveloper` 的 HDR 转移需要）：
    - Build Rules → 新增：Source files with names matching `*.ci.metal`，脚本：
      ```sh

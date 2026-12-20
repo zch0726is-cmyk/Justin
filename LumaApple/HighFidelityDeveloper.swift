@@ -11,6 +11,7 @@ import CoreImage.CIFilterBuiltins
 import ImageIO
 import LumaCore
 
+@available(iOS 18.0, *)
 final class HighFidelityDeveloper: @unchecked Sendable {
     private let context: CIContext
     private let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
