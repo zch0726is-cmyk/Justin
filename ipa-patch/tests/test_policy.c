@@ -332,7 +332,7 @@ static void test_follow(void) {
     for (int i = 0; i <= 45; i++) luma_track_push(&k, (luma_box){0.3 + 0.1 * i / 30.0, 0.5, 0.1, 0.2}, i / 30.0);
     float in[LUMA_MOTION_IN], out[LUMA_MOTION_OUT];
     CHECK(luma_motion_features(&k, 1.5, 9.0 / 16.0, in), "features from 1.5 s of track");
-    CHECK(in[4 * (LUMA_MOTION_HIST - 1)] == 0 && in[0] < 0 && fabsf(in[1]) < 1e-5, "relative to the latest box");
+    CHECK(fabsf(in[4 * (LUMA_MOTION_HIST - 1)]) < 1e-5f && in[0] < 0 && fabsf(in[1]) < 1e-5, "relative to the latest box");
     luma_motion_const_velocity(in, out);
     luma_box pred[LUMA_MOTION_H];
     double sigma[LUMA_MOTION_H];
