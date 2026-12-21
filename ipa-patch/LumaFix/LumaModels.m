@@ -892,12 +892,13 @@ static void SelfTest(void) {
         } else {
             os_log_error(gLumaLog, "LumaFix selftest: vision FAILED");
         }
-        // Viewfinder: 30 fps for 1.5 s through the asynchronous path.
+        // Viewfinder: 30 fps for 3 s through the asynchronous path (long enough for two passes even when
+        // the simulator's CPU makes a pass take ~0.4 s and the scheduler waits 3x that between passes).
         os_unfair_lock_lock(&gPolicyLock);
         unsigned before = gLive.runs;
         os_unfair_lock_unlock(&gPolicyLock);
         double start = Now();
-        for (int f = 0; f < 45; f++) {
+        for (int f = 0; f < 90; f++) {
             SubmitLive(img);
             double wait = start + (f + 1) / 30.0 - Now();
             if (wait > 0) usleep((useconds_t)(wait * 1e6));
@@ -909,10 +910,10 @@ static void SelfTest(void) {
         int decision = luma_tracker_decision(&gTracker, Now());
         os_unfair_lock_unlock(&gPolicyLock);
         if (runs >= 2)
-            os_log(gLumaLog, "LumaFix selftest: live ok, %u passes for 45 frames, %.0f ms each, %u skipped busy, "
+            os_log(gLumaLog, "LumaFix selftest: live ok, %u passes for 90 frames, %.0f ms each, %u skipped busy, "
                    "scene group %d", runs, lat * 1000, busy, decision);
         else
-            os_log_error(gLumaLog, "LumaFix selftest: live FAILED, %u passes for 45 frames", runs);
+            os_log_error(gLumaLog, "LumaFix selftest: live FAILED, %u passes for 90 frames", runs);
     }
     NSMutableData *jpeg = [NSMutableData data];
     CGImageDestinationRef dst = CGImageDestinationCreateWithData((CFMutableDataRef)jpeg, CFSTR("public.jpeg"), 1, NULL);
