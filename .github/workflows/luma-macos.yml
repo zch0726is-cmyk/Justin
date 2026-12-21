@@ -175,6 +175,7 @@ jobs:
         run: |
           .github/ci/step.sh "Simulator smoke test" .github/ci/sim_smoke.sh
           python3 .github/ci/annotate.py notice "Simulator smoke test" build/logs/sim_report.txt
+          python3 .github/ci/annotate.py notice "Simulator key lines" build/logs/sim_key.txt
 
       # small JPEG copies of the simulator screenshots, base64 in annotations (readable through the
       # API without downloading the artifact); one step each: a step keeps at most 10 notices

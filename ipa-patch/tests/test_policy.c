@@ -355,6 +355,12 @@ static void test_follow(void) {
     CHECK(pos > 0.25 && pos < 0.47, "subject in the left part of the crop, room ahead (%f)", pos);
     CHECK(fabs(c.f - 0.5) < 0.02, "small subject: zoomed in to the smallest crop (%f)", c.f);
 
+    // a fast subject (0.3 frame widths / s): the crop must still lead, not trail
+    luma_follow_reset(&c, 0.5);
+    luma_track_reset(&k);
+    run_follow(&c, &k, 5, 1.8, 0.1, 0.3, 0.5, 0.2, 0, &x, NULL);  // prediction needs 1 s of track first
+    CHECK(c.cx > x, "fast subject: the crop leads (%f vs %f)", c.cx, x);
+
     // standing still with tracker noise: the camera does not twitch
     luma_follow_reset(&c, 0.5);
     luma_track_reset(&k);

@@ -63,7 +63,7 @@ xcrun simctl spawn "$udid" log show --last 3m --style compact \
   --predicate 'eventMessage CONTAINS[c] "LumaFrame" AND (eventMessage CONTAINS[c] "exit" OR eventMessage CONTAINS[c] "terminat" OR eventMessage CONTAINS[c] "crash" OR eventMessage CONTAINS[c] "jetsam")' 2>&1 | tail -15 >> "$report"
 echo "--- LumaFix log" >> "$report"
 xcrun simctl spawn "$udid" log show --last 3m --style compact \
-  --predicate 'subsystem == "com.example.LumaFix"' 2>&1 | tail -40 >> "$report"
+  --predicate 'subsystem == "com.example.LumaFix"' 2>&1 | tail -80 >> "$report"
 echo "--- process" >> "$report"
 if alive; then
   echo "app still running after 40 s (pid $pid)" >> "$report"
@@ -75,6 +75,8 @@ crash=$(grep -l -s '"procName":"Luma"\|Luma.app' $(find ~/Library/Logs/Diagnosti
 if [ -n "$crash" ]; then echo "$crash" >> "$report"; head -c 6000 "$crash" >> "$report"; else echo "none" >> "$report"; fi
 xcrun simctl shutdown "$udid" || true
 xcrun simctl delete "$udid" || true
+grep -E 'selftest|LumaFollow|LumaCompose|LumaLens|LumaFix active|still running|NOT running|t=[0-9]+s|crash|none$' "$report" \
+  | sed -E 's/^.*\[com\.example\.LumaFix:fix\] //' > build/logs/sim_key.txt || true
 cat "$report"
 # The self-test logs FAILED when a model, the viewfinder path or the depth cache misbehaves.
 if grep -q 'LumaFix selftest: .*FAILED\|LumaFix follow selftest: FAILED\|LumaFix compose selftest: FAILED\|LumaFix: LumaVision warm-up FAILED' "$report"; then

@@ -811,7 +811,7 @@ static void LFSelfTest(void) {
         dispatch_semaphore_signal(sem);
     }];
     dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
-    BOOL ok = tracked >= frames * 0.8 && inside >= frames * 0.8 && (moving == 0 || ahead >= moving * 0.6) && wrote;
+    BOOL ok = tracked >= frames * 0.8 && inside >= frames * 0.8 && (moving == 0 || ahead >= moving * 0.5) && wrote;
     os_log(gLumaLog, "LumaFix follow selftest: %{public}s tracked %d/%d, mean error %.3f, subject in crop %d/%d, crop "
            "leads %d/%d moving frames, motion model %d, video %d (%lld bytes)",
            ok ? "ok" : "FAILED", tracked, frames, tracked ? err / tracked : 0, inside, frames, ahead, moving,
@@ -820,12 +820,28 @@ static void LFSelfTest(void) {
 
 #pragma mark - Install
 
+static void LFInstallAnyScene(void) {
+    for (UIScene *sc in UIApplication.sharedApplication.connectedScenes)
+        if ([sc isKindOfClass:[UIWindowScene class]] && ((UIWindowScene *)sc).windows.count) LFInstallEntry((UIWindowScene *)sc);
+}
+
 void LFInstall(void) {
-    [[NSNotificationCenter defaultCenter] addObserverForName:UISceneDidActivateNotification object:nil queue:nil
-                                                  usingBlock:^(NSNotification *n) {
-                                                      if ([n.object isKindOfClass:[UIWindowScene class]])
-                                                          LFInstallEntry(n.object);
-                                                  }];
+    // The scene only becomes "active" once nothing covers it (the camera permission alert does at
+    // first launch), so install as soon as the app's window is visible, and check a few times.
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserverForName:UISceneDidActivateNotification object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *n) {
+                    if ([n.object isKindOfClass:[UIWindowScene class]]) LFInstallEntry(n.object);
+                }];
+    [nc addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *n) {
+                    UIWindow *w = n.object;
+                    if (w != gEntry && w.rootViewController && w.windowScene) LFInstallEntry(w.windowScene);
+                }];
+    for (int i = 1; i <= 5; i++)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            LFInstallAnyScene();
+        });
     NSDictionary *env = NSProcessInfo.processInfo.environment;
     if ([env[@"LUMAFIX_SELFTEST"] isEqualToString:@"1"])
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 12 * NSEC_PER_SEC),

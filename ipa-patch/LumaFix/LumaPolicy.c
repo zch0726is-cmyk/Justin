@@ -372,10 +372,11 @@ static const double kTauPos = 0.35, kTauZoom = 0.8;  // spring time constants (s
 static const double kDeadZone = 0.015;      // ignore target moves smaller than this (frame fractions)
 static const double kLostHold = 1.0, kLostWiden = 3.0;  // hold, then widen to the full frame
 
-static void spring(double *x, double *v, double target, double tau, double dt) {
-    // critically damped: x'' = w^2 (target - x) - 2 w x'
+static void spring(double *x, double *v, double target, double target_v, double tau, double dt) {
+    // critically damped, with the target's own velocity fed forward (no lag behind a moving
+    // subject): x'' = w^2 (target - x) + 2 w (target' - x')
     double w = 2.0 / tau;
-    double a = w * w * (target - *x) - 2 * w * *v;
+    double a = w * w * (target - *x) + 2 * w * (target_v - *v);
     *v += a * dt;
     *x += *v * dt;
 }
@@ -392,7 +393,7 @@ void luma_follow_step(luma_follow *c, int seen, const luma_box *box, const luma_
     double dt = c->updated > 0 ? now - c->updated : 0;
     if (dt < 0 || dt > 0.5) dt = 0;
     c->updated = now;
-    double tx = c->cx, ty = c->cy, tf = c->f;
+    double tx = c->cx, ty = c->cy, tf = c->f, tvx = 0, tvy = 0;
     c->hint_x = c->hint_y = 0;
     if (seen && box) {
         c->last_seen = now;
@@ -408,6 +409,10 @@ void luma_follow_step(luma_follow *c, int seen, const luma_box *box, const luma_
         double lead_y = fmax(-0.08 * tf, fmin(0.08 * tf, 0.8 * my));
         tx = box->x + lead_x;
         ty = box->y + lead_y;
+        // the subject's predicted velocity, minus a small dead band (tracker noise is not motion)
+        double vx_ = mx / luma_motion_horizon[(int)kLeadHorizon], vy_ = my / luma_motion_horizon[(int)kLeadHorizon];
+        tvx = copysign(fmax(0.0, fabs(vx_) - 0.04), vx_);
+        tvy = copysign(fmax(0.0, fabs(vy_) - 0.04), vy_);
         // the subject will leave the frame: ask for a pan (the crop cannot follow past the edge)
         const luma_box *far = &pred[LUMA_MOTION_H - 1];
         double ex = far->x, ey = far->y;
@@ -428,11 +433,11 @@ void luma_follow_step(luma_follow *c, int seen, const luma_box *box, const luma_
         c->cy = ty;
         c->f = tf;
     } else {
-        if (fabs(tx - c->cx) < kDeadZone && fabs(c->vx) < 0.05) tx = c->cx;
-        if (fabs(ty - c->cy) < kDeadZone && fabs(c->vy) < 0.05) ty = c->cy;
-        spring(&c->cx, &c->vx, tx, kTauPos, dt);
-        spring(&c->cy, &c->vy, ty, kTauPos, dt);
-        spring(&c->f, &c->vf, tf, kTauZoom, dt);
+        if (fabs(tx - c->cx) < kDeadZone && fabs(c->vx) < 0.05 && fabs(tvx) < 0.05) tx = c->cx, tvx = 0;
+        if (fabs(ty - c->cy) < kDeadZone && fabs(c->vy) < 0.05 && fabs(tvy) < 0.05) ty = c->cy, tvy = 0;
+        spring(&c->cx, &c->vx, tx, tvx, kTauPos, dt);
+        spring(&c->cy, &c->vy, ty, tvy, kTauPos, dt);
+        spring(&c->f, &c->vf, tf, 0, kTauZoom, dt);
     }
     // keep the crop inside the frame
     c->f = fmin(1.0, fmax(c->min_f, c->f));

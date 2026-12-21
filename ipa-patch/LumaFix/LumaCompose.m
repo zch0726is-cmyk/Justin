@@ -474,6 +474,15 @@ void LCInstall(void) {
                     if (![n.object isKindOfClass:[UIWindowScene class]]) return;
                     for (UIWindow *w in ((UIWindowScene *)n.object).windows) LCWatch(w);
                 }];
+    // the scene stays inactive while the camera permission alert is up: also watch on visibility
+    [nc addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *n) { LCWatch(n.object); }];
+    for (int i = 1; i <= 5; i++)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            for (UIScene *sc in UIApplication.sharedApplication.connectedScenes)
+                if ([sc isKindOfClass:[UIWindowScene class]])
+                    for (UIWindow *w in ((UIWindowScene *)sc).windows) LCWatch(w);
+        });
     [nc addObserverForName:@"UIApplicationDidEnterBackgroundNotification" object:nil queue:nil
                 usingBlock:^(NSNotification *n) {
                     dispatch_async(gQueue, ^{
