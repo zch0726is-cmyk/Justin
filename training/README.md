@@ -149,6 +149,8 @@ python -m hf.coreml_check reference --vision-heads runs/vision/vision_heads.pt \
 
 1 秒后的误差比跟踪器常用的“恒定速度”低一半，按画面高度算是 8.7%（恒定速度 17.4%）；舞者 0.27（恒定速度 0.47），LaSOT 0.72（1.53）。模型给的不确定度偏保守（真实位置落在 1σ 椭圆内的比例约 56%，理想值 39%），跟拍时据此决定留多少前方空间。指标在 `models/LumaMotion.metrics.json`，权重 `models/heads/motion.pt`，导出 `python -m hf.train_motion --data . --out models/heads --from-checkpoint --export LumaMotion.mlpackage`。手机上的输入由 `luma_motion_features`（`LumaPolicy.c`）计算，和 Python 版逐项一致（最大差 5×10⁻⁷）。
 
+用在跟拍里时发现：模型对平滑运动的预测会向“停下来”收缩（真实数据里很多物体会突然停下或原地晃动，收缩能降低平均误差），在模拟器自检的匀速移动目标上只预测出约一半的位移。所以跟拍的“跟上主体”用跟踪框实测的速度，模型只负责决定前方留多少空间。
+
 局限：输入只有框的轨迹，没有画面内容（看不到人朝哪边、球往哪飞）和手机自身的运动（陀螺仪）；数据里的镜头大多是固定或跟拍的视频，和手持取景不完全一样。许可：LaSOT、DanceTrack 都是研究数据集。
 
 ## 数据格式
