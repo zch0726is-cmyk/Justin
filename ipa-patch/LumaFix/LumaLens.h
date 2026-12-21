@@ -11,5 +11,8 @@ BOOL LLArmed(void);
 void LLObserve(const float framing[4]);
 /// Forget the smoothed opinion (background, camera change).
 void LLReset(void);
+@class AVCaptureDevice;
+/// The camera the app opened last (retained: release it), nil before the app opens one.
+AVCaptureDevice *LLCopyDevice(void) NS_RETURNS_RETAINED;
 /// For the stats line.
 void LLStats(unsigned *holds, unsigned *switches, int *base);

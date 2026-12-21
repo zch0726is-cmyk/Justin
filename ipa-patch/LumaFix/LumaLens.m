@@ -122,9 +122,18 @@ static void HookDeviceClass(Class cls) {
     }
 }
 
+static AVCaptureDevice *gInputDevice;  // the camera the app opened last (retained)
+
 static id Luma_inputInit(id self, SEL _cmd, AVCaptureDevice *device, NSError **error) {
-    if ([device isKindOfClass:[AVCaptureDevice class]] && [device hasMediaType:AVMediaTypeVideo])
+    if ([device isKindOfClass:[AVCaptureDevice class]] && [device hasMediaType:AVMediaTypeVideo]) {
         HookDeviceClass(object_getClass(device));
+        os_unfair_lock_lock(&gLensLock);
+        if (gInputDevice != device) {
+            [gInputDevice release];
+            gInputDevice = [device retain];
+        }
+        os_unfair_lock_unlock(&gLensLock);
+    }
     return ((id(*)(id, SEL, AVCaptureDevice *, NSError **))gInputInit)(self, _cmd, device, error);
 }
 
@@ -145,6 +154,13 @@ void LLInstall(void) {
     }
     gInputInit = LumaHook([AVCaptureDeviceInput class], @selector(initWithDevice:error:), (IMP)Luma_inputInit);
     os_log(gLumaLog, "LumaLens: armed (%d)", gInputInit != NULL);
+}
+
+AVCaptureDevice *LLCopyDevice(void) {
+    os_unfair_lock_lock(&gLensLock);
+    AVCaptureDevice *d = [gInputDevice retain];
+    os_unfair_lock_unlock(&gLensLock);
+    return d;
 }
 
 BOOL LLArmed(void) { return gMinSite != NULL && gInputInit != NULL; }

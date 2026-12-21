@@ -292,12 +292,32 @@ static const void *kFrameKey = &kFrameKey;
 static IMP gHandlerInitCG;
 
 /// Keeps the CGImage of each handler the app makes, for the viewfinder pass.
+static os_unfair_lock gLatestLock = OS_UNFAIR_LOCK_INIT;
+static CGImageRef gLatestFrame;  // the app's latest viewfinder frame (for tap-to-compose)
+
 static id Luma_handlerInitCG(id self, SEL _cmd, CGImageRef image, NSDictionary *options) {
     BOOL fromApp = FROM_APP;
     id handler = ((id(*)(id, SEL, CGImageRef, NSDictionary *))gHandlerInitCG)(self, _cmd, image, options);
-    if (handler && fromApp && image)
+    if (handler && fromApp && image) {
         objc_setAssociatedObject(handler, kFrameKey, (id)image, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        // viewfinder frames are small; full-size stills (12 MP and up) are not frames
+        if (MAX(CGImageGetWidth(image), CGImageGetHeight(image)) <= 2000) {
+            CGImageRetain(image);
+            os_unfair_lock_lock(&gLatestLock);
+            CGImageRef old = gLatestFrame;
+            gLatestFrame = image;
+            os_unfair_lock_unlock(&gLatestLock);
+            if (old) CGImageRelease(old);
+        }
+    }
     return handler;
+}
+
+CGImageRef LMCopyLatestFrame(void) {
+    os_unfair_lock_lock(&gLatestLock);
+    CGImageRef f = gLatestFrame ? CGImageRetain(gLatestFrame) : NULL;
+    os_unfair_lock_unlock(&gLatestLock);
+    return f;
 }
 
 static void ReleaseLiveSlot(void) {
@@ -339,6 +359,18 @@ static void SubmitLive(CGImageRef frame) {
             if (people > 0.6f) PrefetchDepth();  // a portrait is likely next
         }
     });
+}
+
+BOOL LMRunVisionOnImage(CGImageRef image, LumaVisionOut *out) {
+    VNCoreMLModel *model = VisionModel(NO);
+    if (!model || !image) return NO;
+    [model retain];
+    BOOL ok;
+    @autoreleasepool {
+        ok = RunVision(model, image, out);
+    }
+    [model release];
+    return ok;
 }
 
 int LMSceneDecision(void) {

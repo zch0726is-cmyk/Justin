@@ -275,3 +275,216 @@ int luma_lens_band(luma_lens *l, const double *lenses, int n, double current, do
     }
     return 0;
 }
+
+// ---- tracking shot
+
+const double luma_motion_horizon[LUMA_MOTION_H] = {0.2, 0.4, 0.6, 1.0};
+
+void luma_track_reset(luma_track *k) { k->n = 0; }
+
+void luma_track_push(luma_track *k, luma_box b, double t) {
+    if (!(b.w > 0) || !(b.h > 0) || !isfinite(b.x) || !isfinite(b.y) || !isfinite(t)) return;
+    if (k->n && t <= k->t[k->n - 1]) return;
+    if (k->n == LUMA_TRACK_CAP) {
+        memmove(k->box, k->box + 1, sizeof(luma_box) * (LUMA_TRACK_CAP - 1));
+        memmove(k->t, k->t + 1, sizeof(double) * (LUMA_TRACK_CAP - 1));
+        k->n--;
+    }
+    k->box[k->n] = b;
+    k->t[k->n] = t;
+    k->n++;
+}
+
+/// The box at time t by linear interpolation (0 outside the track or across a gap > 0.3 s).
+static int track_at(const luma_track *k, double t, luma_box *out) {
+    if (k->n == 0 || t < k->t[0] - 1e-6 || t > k->t[k->n - 1] + 1e-6) return 0;
+    if (k->n == 1) { *out = k->box[0]; return 1; }
+    int i = 0;
+    while (i < k->n - 2 && k->t[i + 1] < t) i++;
+    double dt = k->t[i + 1] - k->t[i];
+    if (dt > 0.3) return 0;
+    double a = dt > 0 ? (t - k->t[i]) / dt : 0;
+    if (a < 0) a = 0;
+    if (a > 1) a = 1;
+    const luma_box *p = &k->box[i], *q = &k->box[i + 1];
+    *out = (luma_box){p->x + a * (q->x - p->x), p->y + a * (q->y - p->y), p->w + a * (q->w - p->w),
+                      p->h + a * (q->h - p->h)};
+    return 1;
+}
+
+// The model works in frame-HEIGHT units for both axes (as the training data).
+int luma_motion_features(const luma_track *k, double now, double aspect, float out[LUMA_MOTION_IN]) {
+    if (k->n == 0 || !(aspect > 0)) return 0;
+    double t_end = k->t[k->n - 1] < now ? k->t[k->n - 1] : now;
+    luma_box hb[LUMA_MOTION_HIST];
+    for (int j = 0; j < LUMA_MOTION_HIST; j++) {
+        double t = t_end - (LUMA_MOTION_HIST - 1 - j) * LUMA_MOTION_DT;
+        if (!track_at(k, t, &hb[j])) return 0;
+    }
+    double cx0 = hb[LUMA_MOTION_HIST - 1].x * aspect, cy0 = hb[LUMA_MOTION_HIST - 1].y;
+    double w0 = hb[LUMA_MOTION_HIST - 1].w * aspect, h0 = hb[LUMA_MOTION_HIST - 1].h;
+    double s0 = sqrt(w0 * h0);
+    for (int j = 0; j < LUMA_MOTION_HIST; j++) {
+        out[4 * j + 0] = (float)((hb[j].x * aspect - cx0) / s0);
+        out[4 * j + 1] = (float)((hb[j].y - cy0) / s0);
+        out[4 * j + 2] = (float)log(hb[j].w * aspect / w0);
+        out[4 * j + 3] = (float)log(hb[j].h / h0);
+    }
+    float *c = out + 4 * LUMA_MOTION_HIST;
+    c[0] = (float)(cx0 / aspect);
+    c[1] = (float)cy0;
+    c[2] = (float)log(s0);
+    c[3] = (float)log(w0 / h0);
+    return 1;
+}
+
+void luma_motion_const_velocity(const float in[LUMA_MOTION_IN], float out[LUMA_MOTION_OUT]) {
+    const int k = 3, last = LUMA_MOTION_HIST - 1;
+    double vx = (in[4 * last] - in[4 * (last - k)]) / k, vy = (in[4 * last + 1] - in[4 * (last - k) + 1]) / k;
+    double vs = (0.5 * (in[4 * last + 2] + in[4 * last + 3]) - 0.5 * (in[4 * (last - k) + 2] + in[4 * (last - k) + 3])) / k;
+    for (int j = 0; j < LUMA_MOTION_H; j++) {
+        double steps = luma_motion_horizon[j] / LUMA_MOTION_DT;
+        out[3 * j + 0] = (float)(vx * steps);
+        out[3 * j + 1] = (float)(vy * steps);
+        out[3 * j + 2] = (float)(vs * steps);
+        for (int d = 0; d < 3; d++) out[3 * LUMA_MOTION_H + 3 * j + d] = (float)log(0.25 + 0.5 * steps / 15.0);
+    }
+}
+
+void luma_motion_decode(const luma_box *b, double aspect, const float m[LUMA_MOTION_OUT], luma_box pred[LUMA_MOTION_H],
+                        double sigma[LUMA_MOTION_H]) {
+    double w0 = b->w * aspect, h0 = b->h, s0 = sqrt(w0 * h0);
+    for (int j = 0; j < LUMA_MOTION_H; j++) {
+        double dx = m[3 * j], dy = m[3 * j + 1], ds = m[3 * j + 2];
+        if (!isfinite(dx) || !isfinite(dy) || !isfinite(ds)) dx = dy = ds = 0;
+        double scale = exp(ds < -1 ? -1 : ds > 1 ? 1 : ds);
+        pred[j] = (luma_box){b->x + dx * s0 / aspect, b->y + dy * s0, b->w * scale, b->h * scale};
+        double lvx = m[3 * LUMA_MOTION_H + 3 * j], lvy = m[3 * LUMA_MOTION_H + 3 * j + 1];
+        double var = (isfinite(lvx) ? exp(lvx) : 1) + (isfinite(lvy) ? exp(lvy) : 1);
+        sigma[j] = sqrt(var / 2) * s0;
+    }
+}
+
+static const double kFollowFill = 0.55;     // the subject takes at most this share of the crop
+static const double kLeadMax = 0.17;        // lead room: up to 1/6 of the crop ahead of the subject
+static const double kLeadHorizon = 2;       // index of the 0.6 s prediction
+static const double kTauPos = 0.35, kTauZoom = 0.8;  // spring time constants (s)
+static const double kDeadZone = 0.015;      // ignore target moves smaller than this (frame fractions)
+static const double kLostHold = 1.0, kLostWiden = 3.0;  // hold, then widen to the full frame
+
+static void spring(double *x, double *v, double target, double tau, double dt) {
+    // critically damped: x'' = w^2 (target - x) - 2 w x'
+    double w = 2.0 / tau;
+    double a = w * w * (target - *x) - 2 * w * *v;
+    *v += a * dt;
+    *x += *v * dt;
+}
+
+void luma_follow_reset(luma_follow *c, double min_f) {
+    memset(c, 0, sizeof *c);
+    c->cx = c->cy = 0.5;
+    c->f = 1.0;
+    c->min_f = min_f > 0.2 && min_f <= 1 ? min_f : 0.5;
+}
+
+void luma_follow_step(luma_follow *c, int seen, const luma_box *box, const luma_box pred[LUMA_MOTION_H],
+                      const double sigma[LUMA_MOTION_H], double aspect, double now) {
+    double dt = c->updated > 0 ? now - c->updated : 0;
+    if (dt < 0 || dt > 0.5) dt = 0;
+    c->updated = now;
+    double tx = c->cx, ty = c->cy, tf = c->f;
+    c->hint_x = c->hint_y = 0;
+    if (seen && box) {
+        c->last_seen = now;
+        // size: the subject fills at most kFollowFill of the crop
+        tf = fmax(box->h, box->w) / kFollowFill;
+        tf = fmin(1.0, fmax(c->min_f, tf));
+        // aim: where the subject will be in 0.6 s, trusted less when the model is unsure
+        const luma_box *p = &pred[(int)kLeadHorizon];
+        double conf = 1.0 / (1.0 + sigma[(int)kLeadHorizon] / fmax(box->h, 1e-3));
+        double mx = (p->x - box->x) * conf, my = (p->y - box->y) * conf;
+        // lead room: the crop centre sits ahead of the subject in the direction of motion
+        double lead_x = fmax(-kLeadMax * tf, fmin(kLeadMax * tf, 1.2 * mx));
+        double lead_y = fmax(-0.08 * tf, fmin(0.08 * tf, 0.8 * my));
+        tx = box->x + lead_x;
+        ty = box->y + lead_y;
+        // the subject will leave the frame: ask for a pan (the crop cannot follow past the edge)
+        const luma_box *far = &pred[LUMA_MOTION_H - 1];
+        double ex = far->x, ey = far->y;
+        if ((ex - far->w / 2 < 0.02 && mx < 0) || box->x - box->w / 2 < 0.01) c->hint_x = -1;
+        if ((ex + far->w / 2 > 0.98 && mx > 0) || box->x + box->w / 2 > 0.99) c->hint_x = +1;
+        if ((ey - far->h / 2 < 0.02 && my < 0) || box->y - box->h / 2 < 0.01) c->hint_y = -1;
+        if ((ey + far->h / 2 > 0.98 && my > 0) || box->y + box->h / 2 > 0.99) c->hint_y = +1;
+        (void)aspect;
+    } else if (c->updated > 0 && now - c->last_seen > kLostHold) {
+        // lost: widen slowly to the whole frame, centred
+        double a = fmin(1.0, (now - c->last_seen - kLostHold) / kLostWiden);
+        tf = c->f + a * (1.0 - c->f);
+        tx = c->cx + a * (0.5 - c->cx);
+        ty = c->cy + a * (0.5 - c->cy);
+    }
+    if (dt == 0) {  // first frame: jump
+        c->cx = tx;
+        c->cy = ty;
+        c->f = tf;
+    } else {
+        if (fabs(tx - c->cx) < kDeadZone && fabs(c->vx) < 0.05) tx = c->cx;
+        if (fabs(ty - c->cy) < kDeadZone && fabs(c->vy) < 0.05) ty = c->cy;
+        spring(&c->cx, &c->vx, tx, kTauPos, dt);
+        spring(&c->cy, &c->vy, ty, kTauPos, dt);
+        spring(&c->f, &c->vf, tf, kTauZoom, dt);
+    }
+    // keep the crop inside the frame
+    c->f = fmin(1.0, fmax(c->min_f, c->f));
+    double h = c->f / 2;
+    if (c->cx < h) { c->cx = h; c->vx = 0; }
+    if (c->cx > 1 - h) { c->cx = 1 - h; c->vx = 0; }
+    if (c->cy < h) { c->cy = h; c->vy = 0; }
+    if (c->cy > 1 - h) { c->cy = 1 - h; c->vy = 0; }
+}
+
+// ---- tap-to-compose
+
+int luma_compose_candidates(const luma_box *o, luma_compose_crop out[LUMA_COMPOSE_MAX]) {
+    static const double fills[3] = {0.35, 0.5, 0.65};
+    static const double us[3] = {1.0 / 3.0, 0.5, 2.0 / 3.0};
+    if (!(o->w > 0) || !(o->h > 0)) return 0;
+    int n = 0;
+    double tall = o->h > 1.3 * o->w;  // people, bottles, towers: a little above the middle
+    for (int i = 0; i < 3; i++) {
+        double f = fmax(o->h, o->w) / fills[i];
+        if (f > 1) f = 1;
+        if (f < 0.15) f = 0.15;
+        for (int j = 0; j < 3 && n < LUMA_COMPOSE_MAX; j++) {
+            double v = tall ? 0.45 : 0.5;
+            double cx = o->x - (us[j] - 0.5) * f, cy = o->y - (v - 0.5) * f;
+            double h = f / 2;
+            cx = fmin(1 - h, fmax(h, cx));  // inside the frame (the content outside is unknown)
+            cy = fmin(1 - h, fmax(h, cy));
+            luma_compose_crop c = {cx, cy, f, (o->x - (cx - h)) / f, (o->y - (cy - h)) / f};
+            // the object must stay whole inside the crop
+            if (o->x - o->w / 2 < cx - h - 1e-6 || o->x + o->w / 2 > cx + h + 1e-6 ||
+                o->y - o->h / 2 < cy - h - 1e-6 || o->y + o->h / 2 > cy + h + 1e-6)
+                continue;
+            int dup = 0;
+            for (int k = 0; k < n; k++)
+                if (fabs(out[k].cx - c.cx) < 0.01 && fabs(out[k].cy - c.cy) < 0.01 && fabs(out[k].f - c.f) < 0.01) dup = 1;
+            if (!dup) out[n++] = c;
+        }
+    }
+    return n;
+}
+
+double luma_compose_score(double view_z, const luma_compose_crop *c) {
+    if (!isfinite(view_z)) view_z = 0;
+    return view_z - 1.0 * fmax(0.0, 0.4 - c->f) / 0.4;
+}
+
+int luma_compose_guide(const luma_box *now, double u, double v, int *turn_x, int *turn_y) {
+    const double tol = 0.05;
+    double dx = u - now->x, dy = v - now->y;  // where the object has to move in the frame
+    // to move the object right in the picture, the phone turns left (and down for up)
+    *turn_x = dx > tol ? -1 : dx < -tol ? +1 : 0;
+    *turn_y = dy > tol ? -1 : dy < -tol ? +1 : 0;
+    return fabs(dx) <= tol && fabs(dy) <= tol;
+}

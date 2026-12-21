@@ -108,7 +108,9 @@ jobs:
               --judge models/heads/judge_head.pt models/heads/judge_aes_head.pt models/heads/judge2_head.pt \
                 models/heads/judge_aes2_head.pt --blend models/heads/judge_blend.json \
               --out ../build/models/LumaVision.mlpackage --compress pal8 &&
-            ../build/mlenv/bin/python -m hf.export_depth --out ../build/models/LumaDepth.mlpackage --compress int8'
+            ../build/mlenv/bin/python -m hf.export_depth --out ../build/models/LumaDepth.mlpackage --compress int8 &&
+            ../build/mlenv/bin/python -m hf.train_motion --data . --out models/heads --from-checkpoint \
+              --export ../build/models/LumaMotion.mlpackage'
           cp training/models/*.json build/models/
           set +e
           build/mlenv/bin/python training/hf/coreml_check.py verify --models build/models > build/logs/coreml.txt 2>&1
@@ -122,13 +124,20 @@ jobs:
       - name: Build LumaFix.dylib
         run: |
           build_dylib() {  # $1 target triple, $2 sdk, $3 output
-            xcrun -sdk "$2" clang -target "$1" -isysroot "$(xcrun --sdk "$2" --show-sdk-path)" \
+            sdk="$(xcrun --sdk "$2" --show-sdk-path)"
+            # LumaFollow.m (the 跟拍 screen) and LumaCompose.m (tap-to-compose) are ARC; the rest is MRC
+            xcrun -sdk "$2" clang -target "$1" -isysroot "$sdk" -fobjc-arc -fmodules -O2 -Wall \
+              -Iipa-patch/LumaFix -c ipa-patch/LumaFix/LumaFollow.m -o "$3.follow.o" &&
+            xcrun -sdk "$2" clang -target "$1" -isysroot "$sdk" -fobjc-arc -fmodules -O2 -Wall \
+              -Iipa-patch/LumaFix -c ipa-patch/LumaFix/LumaCompose.m -o "$3.compose.o" &&
+            xcrun -sdk "$2" clang -target "$1" -isysroot "$sdk" \
               -dynamiclib -fno-objc-arc -fmodules -O2 -Wall \
               -framework Foundation -framework AVFoundation -framework CoreImage \
               -framework CoreGraphics -framework Vision -framework CoreML -framework CoreVideo \
-              -framework ImageIO -install_name @executable_path/Frameworks/LumaFix.dylib \
+              -framework ImageIO -framework UIKit -framework Photos -framework QuartzCore \
+              -install_name @executable_path/Frameworks/LumaFix.dylib \
               -Iipa-patch/LumaFix ipa-patch/LumaFix/LumaFix.m ipa-patch/LumaFix/LumaModels.m ipa-patch/LumaFix/LumaLens.m \
-              ipa-patch/LumaFix/LumaLabels.c ipa-patch/LumaFix/LumaPolicy.c -o "$3"
+              ipa-patch/LumaFix/LumaLabels.c ipa-patch/LumaFix/LumaPolicy.c "$3.follow.o" "$3.compose.o" -o "$3"
           }
           export -f build_dylib
           .github/ci/step.sh "LumaFix.dylib" build_dylib arm64-apple-ios18.0 iphoneos build/LumaFix.dylib
@@ -138,7 +147,7 @@ jobs:
 
       - name: Compile models
         run: |
-          for m in LumaVision LumaDepth; do
+          for m in LumaVision LumaDepth LumaMotion; do
             [ -d build/models/$m.mlpackage ] || continue
             .github/ci/step.sh "Compile $m" xcrun coremlcompiler compile build/models/$m.mlpackage build/
           done
@@ -146,7 +155,7 @@ jobs:
       - name: Patch IPA
         run: |
           model=()
-          for m in LumaVision LumaDepth; do
+          for m in LumaVision LumaDepth LumaMotion; do
             [ -d build/$m.mlmodelc ] && model+=(--model build/$m.mlmodelc)
           done
           .github/ci/step.sh "Patch IPA" python3 ipa-patch/patch_ipa.py \
@@ -166,6 +175,26 @@ jobs:
         run: |
           .github/ci/step.sh "Simulator smoke test" .github/ci/sim_smoke.sh
           python3 .github/ci/annotate.py notice "Simulator smoke test" build/logs/sim_report.txt
+
+      # small JPEG copies of the simulator screenshots, base64 in annotations (readable through the
+      # API without downloading the artifact); one step each: a step keeps at most 10 notices
+      - name: Screenshot (camera screen)
+        if: always()
+        continue-on-error: true
+        run: |
+          [ -f build/logs/sim_screen.png ] || exit 0
+          sips -Z 480 -s format jpeg -s formatOptions 30 build/logs/sim_screen.png --out build/logs/sim_screen.jpg > /dev/null
+          base64 -i build/logs/sim_screen.jpg | tr -d '\n' > build/logs/sim_screen.b64
+          python3 .github/ci/annotate.py notice "screenshot sim_screen.jpg base64" build/logs/sim_screen.b64
+
+      - name: Screenshot (跟拍 screen)
+        if: always()
+        continue-on-error: true
+        run: |
+          [ -f build/logs/sim_follow.png ] || exit 0
+          sips -Z 480 -s format jpeg -s formatOptions 30 build/logs/sim_follow.png --out build/logs/sim_follow.jpg > /dev/null
+          base64 -i build/logs/sim_follow.jpg | tr -d '\n' > build/logs/sim_follow.b64
+          python3 .github/ci/annotate.py notice "screenshot sim_follow.jpg base64" build/logs/sim_follow.b64
 
       - uses: actions/upload-artifact@v4
         if: always()

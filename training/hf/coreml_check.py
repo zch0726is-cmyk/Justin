@@ -52,7 +52,7 @@ def _tensor(ims):
 def reference(scene_head: Path | None, aesthetic_head: Path | None, out: Path,
               vision_heads: Path | None = None, depth: str | None = None, framing: Path | None = None,
               view_as_crop: bool = False, judge: list[Path] | None = None,
-              blend: Path | None = None) -> None:
+              blend: Path | None = None, motion: Path | None = None) -> None:
     import torch
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -77,6 +77,16 @@ def reference(scene_head: Path | None, aesthetic_head: Path | None, out: Path,
         # 1/4 resolution keeps the JSON small; compare at the same resolution.
         import transformers
         ref["depth"] = {"disparity_q": d[:, ::4, ::4].round(4).tolist(), "transformers": transformers.__version__}
+    if motion:
+        from hf.train_motion import N_IN, build_model
+        m = build_model()
+        m.load_state_dict(torch.load(motion, map_location="cpu", weights_only=False)["state"])
+        m.eval()
+        rng = np.random.default_rng(0)
+        xin = (rng.normal(size=(8, N_IN)) * 0.5).astype(np.float32)
+        with torch.no_grad():
+            y = m(torch.from_numpy(xin)).numpy()
+        ref["motion"] = {"inputs": xin.round(5).tolist(), "outputs": y.round(5).tolist()}
     if not (scene_head and aesthetic_head):
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(ref))
@@ -108,6 +118,15 @@ def verify(models: Path, reference_path: Path | None = None) -> int:
         failures += verify_vision(ct, models / "LumaVision.mlpackage", ref["vision"], ims)
     if (models / "LumaDepth.mlpackage").exists() and "depth" in ref:
         failures += verify_depth(ct, models / "LumaDepth.mlpackage", ref["depth"], ims)
+    if (models / "LumaMotion.mlpackage").exists() and "motion" in ref:
+        mm = ct.models.MLModel(str(models / "LumaMotion.mlpackage"))
+        worst = 0.0
+        for x, want in zip(ref["motion"]["inputs"], ref["motion"]["outputs"]):
+            got = np.ravel(mm.predict({"history": np.array([x], np.float32)})["motion"])
+            worst = max(worst, float(np.abs(got - np.array(want)).max()))
+        print(f"LumaMotion: max abs diff {worst:.4f}")
+        if worst > 0.05:
+            failures.append("LumaMotion differs from PyTorch")
     if not (models / "LumaScene.mlpackage").exists() or "scene" not in ref:
         for f in failures:
             print(f"error: {f}")
@@ -226,6 +245,7 @@ def main(argv: list[str]) -> int:
     r.add_argument("--view-as-crop", action="store_true")
     r.add_argument("--judge", type=Path, nargs="*", help="judge_head.pt files (hf/train_judge.py)")
     r.add_argument("--blend", type=Path, help="per-head weights (hf/blend_judge.py)")
+    r.add_argument("--motion", type=Path, help="motion.pt (hf/train_motion.py)")
     r.add_argument("--out", type=Path, required=True)
     v = sub.add_parser("verify")
     v.add_argument("--models", type=Path, required=True)
@@ -233,7 +253,7 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     if args.cmd == "reference":
         reference(args.scene_head, args.aesthetic_head, args.out, args.vision_heads, args.depth, args.framing,
-                  args.view_as_crop, args.judge, args.blend)
+                  args.view_as_crop, args.judge, args.blend, args.motion)
         return 0
     return verify(args.models, args.reference)
 

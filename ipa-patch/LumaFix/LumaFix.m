@@ -12,7 +12,9 @@
 //      head decides the group when it is confident; e.g. an indoor frame keeps
 //      no scenery keywords at all. The other models (aesthetic, composition,
 //      lighting, portrait, depth) and their scheduling are in LumaModels.m;
-//      the lens policy of the AI framing is in LumaLens.m.
+//      the lens policy of the AI framing is in LumaLens.m; the 跟拍 (tracking
+//      shot) mode, a separate screen with its own button, is in LumaFollow.m;
+//      tap-to-compose (tap an object, the framing model composes for it) in LumaCompose.m.
 //   2. Capture       plain -[AVCapturePhotoSettings init] and the RAW+processed
 //      constructor use HEVC instead of JPEG (10-bit, P3, HDR gain map from the
 //      camera pipeline; "keep original" saves that file untouched).
@@ -38,6 +40,8 @@
 #import "LumaFixCommon.h"
 #import "LumaModels.h"
 #import "LumaLens.h"
+#import "LumaFollow.h"
+#import "LumaCompose.h"
 
 #if __has_feature(objc_arc)
 #error "LumaFix.m must be compiled with -fno-objc-arc"
@@ -245,6 +249,8 @@ __attribute__((constructor)) static void LumaFixInstall(void) {
 
         LMInstall();
         LLInstall();
+        LFInstall();
+        LCInstall();
         os_log(gLog, "LumaFix active: labels=%d sceneModel=%d capture=%d context=%d export=%d lens=%d",
                gIdentifier && gResults, LMVisionBundled() && gPerform != NULL, gSettingsInit && gRawSettings,
                gContextInit != NULL, gCreateCGImage != NULL, LLArmed());

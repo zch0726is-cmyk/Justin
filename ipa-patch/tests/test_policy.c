@@ -297,6 +297,117 @@ static void test_lens(void) {
     CHECK(lo == 1.0, "dual camera main floor");
 }
 
+/// Runs the follow camera on a box path for `seconds` at 30 fps with the constant-velocity predictor.
+static void run_follow(luma_follow *c, luma_track *k, double t0, double seconds, double x0, double vx, double y,
+                       double h, double noise, double *last_x, double *max_jitter) {
+    luma_box pred[LUMA_MOTION_H];
+    double sigma[LUMA_MOTION_H];
+    double prev = c->cx;
+    unsigned seed = 1;
+    for (double t = t0; t <= t0 + seconds + 1e-9; t += 1.0 / 30) {
+        seed = seed * 1103515245u + 12345u;
+        double n = noise * ((double)((seed >> 8) % 2001) / 1000.0 - 1.0);
+        luma_box b = {x0 + vx * (t - t0) + n, y, h * 0.5, h};
+        luma_track_push(k, b, t);
+        float in[LUMA_MOTION_IN], out[LUMA_MOTION_OUT];
+        if (luma_motion_features(k, t, 9.0 / 16.0, in)) {
+            luma_motion_const_velocity(in, out);
+            luma_motion_decode(&b, 9.0 / 16.0, out, pred, sigma);
+        } else {
+            for (int j = 0; j < LUMA_MOTION_H; j++) { pred[j] = b; sigma[j] = 0.05; }
+        }
+        luma_follow_step(c, 1, &b, pred, sigma, 9.0 / 16.0, t);
+        CHECK(c->cx - c->f / 2 >= -1e-9 && c->cx + c->f / 2 <= 1 + 1e-9 && c->cy - c->f / 2 >= -1e-9 &&
+              c->cy + c->f / 2 <= 1 + 1e-9, "crop inside the frame");
+        if (max_jitter && t > t0 + 1.5 && fabs(c->cx - prev) > *max_jitter) *max_jitter = fabs(c->cx - prev);
+        prev = c->cx;
+        if (last_x) *last_x = b.x;
+    }
+}
+
+static void test_follow(void) {
+    // features: a box moving right at 0.1 frame widths / s, sampled at 30 fps
+    luma_track k;
+    luma_track_reset(&k);
+    for (int i = 0; i <= 45; i++) luma_track_push(&k, (luma_box){0.3 + 0.1 * i / 30.0, 0.5, 0.1, 0.2}, i / 30.0);
+    float in[LUMA_MOTION_IN], out[LUMA_MOTION_OUT];
+    CHECK(luma_motion_features(&k, 1.5, 9.0 / 16.0, in), "features from 1.5 s of track");
+    CHECK(in[4 * (LUMA_MOTION_HIST - 1)] == 0 && in[0] < 0 && fabsf(in[1]) < 1e-5, "relative to the latest box");
+    luma_motion_const_velocity(in, out);
+    luma_box pred[LUMA_MOTION_H];
+    double sigma[LUMA_MOTION_H];
+    luma_box last = {0.3 + 0.1 * 1.5, 0.5, 0.1, 0.2};
+    luma_motion_decode(&last, 9.0 / 16.0, out, pred, sigma);
+    CHECK(fabs(pred[3].x - (last.x + 0.1)) < 1e-3, "constant velocity: 1 s ahead = +0.1 (%f)", pred[3].x - last.x);
+    CHECK(fabs(pred[3].y - 0.5) < 1e-6 && sigma[3] > sigma[0], "uncertainty grows with the horizon");
+    luma_track_reset(&k);
+    luma_track_push(&k, last, 0);
+    CHECK(!luma_motion_features(&k, 0.5, 9.0 / 16.0, in), "no features without a second of track");
+
+    // a subject walking right: the crop follows with lead room (subject in the left part of the crop)
+    luma_follow c;
+    luma_follow_reset(&c, 0.5);
+    luma_track_reset(&k);
+    double x;
+    run_follow(&c, &k, 0, 4, 0.2, 0.12, 0.55, 0.25, 0, &x, NULL);
+    double pos = (x - (c.cx - c.f / 2)) / c.f;
+    CHECK(c.cx > x, "crop centre ahead of the subject (%f vs %f)", c.cx, x);
+    CHECK(pos > 0.25 && pos < 0.47, "subject in the left part of the crop, room ahead (%f)", pos);
+    CHECK(fabs(c.f - 0.5) < 0.02, "small subject: zoomed in to the smallest crop (%f)", c.f);
+
+    // standing still with tracker noise: the camera does not twitch
+    luma_follow_reset(&c, 0.5);
+    luma_track_reset(&k);
+    double jitter = 0;
+    run_follow(&c, &k, 10, 4, 0.5, 0, 0.5, 0.3, 0.004, NULL, &jitter);
+    CHECK(jitter < 0.002, "no twitching on a still subject (max step %f)", jitter);
+    CHECK(c.hint_x == 0, "no pan hint");
+
+    // heading out of the right edge: ask the user to pan right
+    luma_follow_reset(&c, 0.5);
+    luma_track_reset(&k);
+    run_follow(&c, &k, 20, 1.6, 0.7, 0.18, 0.5, 0.2, 0, &x, NULL);
+    CHECK(c.hint_x == 1, "pan right hint near the edge (x %f)", x);
+
+    // lost: hold for a second, then widen to the whole frame
+    double f0 = c.f;
+    for (double t = 21.7; t < 22.5; t += 1.0 / 30) luma_follow_step(&c, 0, NULL, pred, sigma, 9.0 / 16.0, t);
+    CHECK(fabs(c.f - f0) < 0.05, "holds right after losing the subject");
+    for (double t = 22.5; t < 30; t += 1.0 / 30) luma_follow_step(&c, 0, NULL, pred, sigma, 9.0 / 16.0, t);
+    CHECK(c.f > 0.97, "widens to the whole frame after a while (%f)", c.f);
+}
+
+static void test_compose(void) {
+    luma_compose_crop c[LUMA_COMPOSE_MAX];
+    luma_box person = {0.6, 0.55, 0.12, 0.3};
+    int n = luma_compose_candidates(&person, c);
+    CHECK(n >= 6, "several candidates (%d)", n);
+    int thirds = 0;
+    for (int i = 0; i < n; i++) {
+        double h = c[i].f / 2;
+        CHECK(c[i].cx - h >= -1e-9 && c[i].cx + h <= 1 + 1e-9 && c[i].cy - h >= -1e-9 && c[i].cy + h <= 1 + 1e-9,
+              "crop inside the frame");
+        CHECK(person.x - person.w / 2 >= c[i].cx - h - 1e-6 && person.x + person.w / 2 <= c[i].cx + h + 1e-6,
+              "object whole in the crop");
+        double ox = c[i].cx - h + c[i].u * c[i].f;
+        CHECK(fabs(ox - person.x) < 1e-9, "u maps back to the object");
+        if (fabs(c[i].u - 1.0 / 3.0) < 0.02 || fabs(c[i].u - 2.0 / 3.0) < 0.02) thirds++;
+        CHECK(c[i].v < 0.5, "a tall subject sits a little high (%f)", c[i].v);
+    }
+    CHECK(thirds >= 2, "rule-of-thirds placements offered (%d)", thirds);
+    luma_box big = {0.5, 0.5, 0.8, 0.9};
+    n = luma_compose_candidates(&big, c);
+    CHECK(n >= 1 && c[0].f == 1.0, "an object filling the frame: only the full frame");
+    luma_compose_crop tight = {0.5, 0.5, 0.2, 0.5, 0.5}, normal = {0.5, 0.5, 0.6, 0.5, 0.5};
+    CHECK(luma_compose_score(0.5, &tight) < luma_compose_score(0.5, &normal), "tight crops cost detail");
+    int tx, ty;
+    luma_box at = {0.5, 0.5, 0.1, 0.1};
+    CHECK(!luma_compose_guide(&at, 1.0 / 3.0, 0.5, &tx, &ty) && tx == 1 && ty == 0,
+          "object must go left in the picture: turn right (%d)", tx);
+    CHECK(!luma_compose_guide(&at, 0.7, 0.3, &tx, &ty) && tx == -1 && ty == 1, "go right and up in the picture: turn left, tilt down");
+    CHECK(luma_compose_guide(&at, 0.52, 0.48, &tx, &ty) && tx == 0 && ty == 0, "close enough: done");
+}
+
 int main(void) {
     test_interval();
     test_live_slots();
@@ -305,6 +416,8 @@ int main(void) {
     test_fusion();
     test_faces();
     test_lens();
+    test_follow();
+    test_compose();
     if (failures) {
         fprintf(stderr, "%d failures\n", failures);
         return 1;

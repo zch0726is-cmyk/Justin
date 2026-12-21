@@ -37,22 +37,24 @@ codesign -f -s - "$app"
 xcrun simctl install "$udid" "$app" 2>&1 | tee -a "$report"
 start=$(date +%s)
 # LUMAFIX_SELFTEST: LumaFix runs both models on a synthetic photo and logs the results.
-launched=$(SIMCTL_CHILD_LUMAFIX_SELFTEST=1 xcrun simctl launch "$udid" com.example.LumaFrame 2>&1)
+# LUMAFIX_OPEN_FOLLOW: open the 跟拍 screen after 25 s, for the second screenshot.
+launched=$(SIMCTL_CHILD_LUMAFIX_SELFTEST=1 SIMCTL_CHILD_LUMAFIX_OPEN_FOLLOW=25 xcrun simctl launch "$udid" com.example.LumaFrame 2>&1)
 echo "$launched" | tee -a "$report"
 # Simulator apps are host processes: the pid simctl prints is a host pid
 # (launchctl list inside the simulator misses the app now and then).
 pid=$(echo "$launched" | sed -n 's/.*: *\([0-9][0-9]*\)$/\1/p' | tail -1)
 alive() { [ -n "$pid" ] && ps -p "$pid" > /dev/null 2>&1; }
-for t in 5 10 20 40; do
+for t in 5 10 20 32 40; do
   sleep $(( t - ($(date +%s) - start) > 0 ? t - ($(date +%s) - start) : 0 ))
+  # What the screens look like (the camera is black in the simulator; the controls are not).
+  [ "$t" = 10 ] && xcrun simctl io "$udid" screenshot build/logs/sim_screen.png > /dev/null 2>&1
+  [ "$t" = 32 ] && xcrun simctl io "$udid" screenshot build/logs/sim_follow.png > /dev/null 2>&1
   if alive; then
     echo "t=${t}s: running, rss $(( $(ps -o rss= -p "$pid") / 1024 )) MB" >> "$report"
   else
     echo "t=${t}s: not running" >> "$report"
   fi
 done
-# What the screen looks like (the camera is black in the simulator; the controls are not).
-xcrun simctl io "$udid" screenshot build/logs/sim_screen.png > /dev/null 2>&1 && echo "screenshot: build/logs/sim_screen.png" >> "$report"
 echo "--- Luma errors/faults" >> "$report"
 xcrun simctl spawn "$udid" log show --last 3m --style compact \
   --predicate 'process == "Luma" AND (messageType == error OR messageType == fault)' 2>&1 | tail -25 >> "$report"
@@ -75,7 +77,7 @@ xcrun simctl shutdown "$udid" || true
 xcrun simctl delete "$udid" || true
 cat "$report"
 # The self-test logs FAILED when a model, the viewfinder path or the depth cache misbehaves.
-if grep -q 'LumaFix selftest: .*FAILED\|LumaFix: LumaVision warm-up FAILED' "$report"; then
+if grep -q 'LumaFix selftest: .*FAILED\|LumaFix follow selftest: FAILED\|LumaFix compose selftest: FAILED\|LumaFix: LumaVision warm-up FAILED' "$report"; then
   echo "LumaFix self-test failed" >&2
   exit 1
 fi

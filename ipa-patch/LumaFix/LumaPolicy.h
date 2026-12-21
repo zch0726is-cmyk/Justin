@@ -30,7 +30,7 @@ enum { LUMA_LIGHT_NIGHT = 0, LUMA_LIGHT_GOLDEN = 1, LUMA_LIGHT_SUNNY = 2, LUMA_L
        LUMA_LIGHT_ARTIFICIAL = 4, LUMA_LIGHT_DAYLIGHT = 5 };
 
 /// One LumaVision pass (see training/hf/export_vision.py for the layout).
-typedef struct {
+typedef struct LumaVisionOut {
     float scene[LUMA_SCENES];  // probabilities
     float aesthetic[3];        // AVA score 1...10, preference log-odds, z
     float composition[8];      // z: GAIC crop, AADB overall, thirds, balance, symmetry, repetition, object, DoF
@@ -127,6 +127,71 @@ int luma_lens_main(const double *lenses, int n);
 /// The caller clamps to the device.
 int luma_lens_band(luma_lens *l, const double *lenses, int n, double current, double now, double *lo,
                    double *hi);
+
+// ---- tracking shot (跟拍): motion features and the virtual camera
+
+enum { LUMA_MOTION_HIST = 16, LUMA_MOTION_IN = LUMA_MOTION_HIST * 4 + 4, LUMA_MOTION_H = 4,
+       LUMA_MOTION_OUT = LUMA_MOTION_H * 3 * 2 };
+/// Seconds between history steps, and the predicted horizons (training/hf/train_motion.py).
+#define LUMA_MOTION_DT (1.0 / 15.0)
+extern const double luma_motion_horizon[LUMA_MOTION_H];  // 0.2, 0.4, 0.6, 1.0 s
+
+/// A subject box: centre and size, x and w in units of the frame WIDTH, y and h of the HEIGHT (0...1).
+typedef struct { double x, y, w, h; } luma_box;
+
+/// Box history of the tracked subject (the tracker's boxes, any rate), newest last.
+enum { LUMA_TRACK_CAP = 96 };
+typedef struct {
+    luma_box box[LUMA_TRACK_CAP];
+    double t[LUMA_TRACK_CAP];
+    int n;
+} luma_track;
+
+void luma_track_reset(luma_track *k);
+void luma_track_push(luma_track *k, luma_box b, double t);
+/// LumaMotion's input from the track, resampled at 15 Hz up to time `now`; `aspect` = frame width /
+/// height. 0 when the track does not cover the last second.
+int luma_motion_features(const luma_track *k, double now, double aspect, float out[LUMA_MOTION_IN]);
+/// LumaMotion's output (or a constant-velocity guess when the model is missing) -> predicted boxes
+/// and their 1-sigma centre radius (frame-height units) at the horizons.
+void luma_motion_decode(const luma_box *latest, double aspect, const float motion[LUMA_MOTION_OUT],
+                        luma_box pred[LUMA_MOTION_H], double sigma[LUMA_MOTION_H]);
+/// Constant velocity over the last 0.2 s, in LumaMotion's output layout (the fallback).
+void luma_motion_const_velocity(const float in[LUMA_MOTION_IN], float out[LUMA_MOTION_OUT]);
+
+/// The virtual camera: a crop of the frame (same aspect as the frame) that follows the subject.
+typedef struct {
+    double cx, cy, f;        // crop centre (frame fractions) and size (fraction of the frame, 1 = all)
+    double vx, vy, vf;       // spring velocities
+    double updated;          // time of the last step, 0 = not started
+    double last_seen;        // time the subject was last tracked
+    int hint_x, hint_y;      // -1 / 0 / +1: turn the phone left / right, up / down to keep the subject
+    double min_f;            // smallest crop (keeps the output resolution), e.g. 0.5 of a 4K frame
+} luma_follow;
+
+void luma_follow_reset(luma_follow *c, double min_f);
+/// One frame. `seen`: the subject is tracked now (box valid); pred / sigma from luma_motion_decode.
+void luma_follow_step(luma_follow *c, int seen, const luma_box *box, const luma_box pred[LUMA_MOTION_H],
+                      const double sigma[LUMA_MOTION_H], double aspect, double now);
+
+// ---- tap-to-compose: frame one object instead of the whole scene
+
+/// A candidate framing for a tapped object: a crop of the current frame (same aspect),
+/// centre and size in frame fractions, and where the object sits inside it.
+typedef struct { double cx, cy, f, u, v; } luma_compose_crop;
+
+enum { LUMA_COMPOSE_MAX = 12 };
+/// Candidate crops around `object` (frame fractions): the object fills 35 / 50 / 65 % of the
+/// crop's height (or width, if wider), placed on the left third, the centre or the right third
+/// (and a little above the middle when it is tall, as people are). Crops are kept inside the frame.
+int luma_compose_candidates(const luma_box *object, luma_compose_crop out[LUMA_COMPOSE_MAX]);
+/// The framing model's view score adjusted for resolution: very tight crops cost detail.
+double luma_compose_score(double view_z, const luma_compose_crop *c);
+
+/// Guidance once the zoom is applied: the object is at `now` (frame fractions) and should be at
+/// (u, v). Sets turn_x / turn_y to -1 / 0 / +1 (turn the phone left / right, up / down) and returns
+/// 1 when it is close enough to call the framing done.
+int luma_compose_guide(const luma_box *now, double u, double v, int *turn_x, int *turn_y);
 
 #ifdef __cplusplus
 }
