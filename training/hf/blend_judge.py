@@ -159,9 +159,14 @@ def main(argv):
                         "test_each": {names[i]: round(score([1.0 if j == k else 0.0 for j in range(len(usable))], "test"), 4)
                                       for k, i in enumerate(usable)}}
         print(head, json.dumps(report[head]), flush=True)
+    # drop judges no head uses: the app should not carry (or run) them
+    used = [i for i in range(1, len(names)) if any(w[i] for w in blend.values())]
+    keep = [0] + used
+    blend = {h: [w[i] for i in keep] for h, w in blend.items()}
+    print("judges used:", [names[i] for i in used], flush=True)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps({"models": [p.name for p in args.models], "weights": blend, "report": report},
-                                   indent=1))
+    args.out.write_text(json.dumps({"models": [str(args.models[i - 1]) for i in used], "weights": blend,
+                                    "report": report}, indent=1))
     return 0
 
 

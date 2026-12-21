@@ -105,7 +105,8 @@ jobs:
             cd training &&
             ../build/mlenv/bin/python -m hf.export_vision --heads models/heads/vision_heads.pt \
               --framing models/heads/framing_head.pt --view-as-crop \
-              --judge models/heads/judge_head.pt models/heads/judge_aes_head.pt --blend models/heads/judge_blend.json \
+              --judge models/heads/judge_head.pt models/heads/judge_aes_head.pt models/heads/judge2_head.pt \
+                models/heads/judge_aes2_head.pt --blend models/heads/judge_blend.json \
               --out ../build/models/LumaVision.mlpackage --compress pal8 &&
             ../build/mlenv/bin/python -m hf.export_depth --out ../build/models/LumaDepth.mlpackage --compress int8'
           cp training/models/*.json build/models/

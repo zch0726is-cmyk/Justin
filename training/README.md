@@ -82,7 +82,7 @@ python -m hf.coreml_check reference --scene-head runs/scene_head/head.pt \
 | 模型 | 数据（Hugging Face） | 标签 | 测试集结果 |
 | --- | --- | --- | --- |
 | 场景（18 类） | 第 3 节的场景数据 + `Shuai1995/TAD66K…` 的 sunset 主题 | `SceneKind` | 宏平均召回率 0.803，准确率 0.840；日落 1.00、宠物 1.00、文档 1.00、夜景城市 0.42、湖泊倒影 0.65 |
-| 审美 | 完整 AVA（`trojblue/AVA-Huggingface`，255,502 张，每张 ≥ 50 票，DPChallenge 摄影社区评分）；TAD66K 全部 47 个主题（66,327 张） | 评分分布 + 由票数推出的偏好对；TAD66K 审美分作辅助任务 | 见下方 LumaJudge：AVA 测试集（28,132 张）SRCC 0.683（旧模型在同一批照片上 0.644）；单个新主干的偏好对正确率 0.83（旧 0.81） |
+| 审美 | 完整 AVA（`trojblue/AVA-Huggingface`，255,502 张，每张 ≥ 50 票，DPChallenge 摄影社区评分）；TAD66K 全部 47 个主题（66,327 张） | 评分分布 + 由票数推出的偏好对；TAD66K 审美分作辅助任务 | 见下方 LumaJudge：AVA 测试集（28,132 张）SRCC 0.689（旧模型在同一批照片上 0.644）；单个新主干的偏好对正确率 0.83（旧 0.81） |
 | 构图 | `Iceclear/AADB`（10k 张，11 个属性 + 总分）；`chitradrishti/GAIC`（每张图最多 24 个打分裁切，共 29,664 个） | AADB 三分法、平衡、对称、重复、主体、景深等；GAIC 裁切分，训练时加同图内的成对排序损失 | AADB 总分 SRCC 0.666，主体 0.68，景深 0.44，三分法 0.22；GAIC 同图排序 SRCC 0.45，预测最佳裁切在真实前 5 的比例 0.48，所选裁切分数为最佳的 78% |
 | 取景（构图大模型） | `chitradrishti/CPCDataset`（10,797 张，每张 24 个取景 × 6 人比较）、GAIC（1,236 张）、`davanstrien/CropAdvisor-FCDB`（1,493 张专家裁切）、`chitradrishti/cuhk-cropping`（950 张，3 位摄影师）；共 14,476 张照片、172,523 个取景 | 取景分：同一场景的不同取景由人排序；缩放：当前取景到人选取景的线性比例的对数（+ 为该推近）；要更广 / 更紧（≥ 1.25 倍）的概率 | 取景分同图排序 SRCC：GAIC 0.627（旧构图头 0.458），CPC 0.607（旧 0.41），预测最佳取景落在真实前 3 的比例 CPC 0.85、GAIC 0.67；缩放 SRCC 0.626，需要调整时方向正确 88%；“要更广”精确率 0.66、召回率 0.70（阈值 0.6 时精确率约 0.70）；“要更紧”很少有把握（召回率接近 0） |
 | 光线 | `chaofengc/IQA-PyTorch-Datasets` 的 SPAQ（11,125 张手机照片）、`xyliu6/koniq10k-1024x768`（10,073 张）；TAD66K 的夜景、日落、阳光、阴天、灯光、日间主题 | SPAQ 质量、亮度、色彩、对比、噪点、清晰度；KonIQ 质量；6 种光线条件 | SPAQ 质量 SRCC 0.879（亮度 0.78、噪点 0.79、清晰度 0.87）；KonIQ SRCC 0.824、PLCC 0.841；光线条件准确率 0.889（阳光 0.68 最低） |
@@ -98,16 +98,20 @@ for s in cpc gaic fcdb cuhk; do python -m hf.framing_feats --data /data/luma --o
 for s in ava tadall aadb koniq spaq scene eyes; do python -m hf.judge_feats $s --data /data/luma --out /data/luma/judge; done
 python -m hf.train_judge --judge /data/luma/judge --out runs/judge
 python -m hf.train_judge --judge /data/luma/judge --out runs/judge_aes --sources ava tadall --width 384 --layers 3
+python -m hf.train_judge --judge /data/luma/judge --out runs/judge2 --width 320 --corr 1 --ema 0.999 --seed 1
+python -m hf.train_judge --judge /data/luma/judge --out runs/judge_aes2 --sources ava tadall --width 384 --layers 3 \
+    --corr 1 --ema 0.999 --seed 1
 python -m hf.blend_judge --judge /data/luma/judge --models runs/judge/judge_head.pt runs/judge_aes/judge_head.pt \
-    --out runs/judge_blend.json
+    runs/judge2/judge_head.pt runs/judge_aes2/judge_head.pt --out runs/judge_blend.json
 python -m hf.train_framing --feats /data/luma/feats --out runs/framing --ablation
 python -m hf.export_vision --heads runs/vision/vision_heads.pt --framing runs/framing/framing_head.pt --view-as-crop \
-    --judge runs/judge/judge_head.pt runs/judge_aes/judge_head.pt --blend runs/judge_blend.json \
-    --out models/LumaVision.mlpackage --compress pal8
+    --judge runs/judge/judge_head.pt runs/judge_aes/judge_head.pt runs/judge2/judge_head.pt \
+    runs/judge_aes2/judge_head.pt --blend runs/judge_blend.json --out models/LumaVision.mlpackage --compress pal8
 python -m hf.export_depth --out models/LumaDepth.mlpackage --compress int8
 python -m hf.coreml_check reference --vision-heads runs/vision/vision_heads.pt \
     --framing runs/framing/framing_head.pt --view-as-crop \
-    --judge runs/judge/judge_head.pt runs/judge_aes/judge_head.pt --blend runs/judge_blend.json --depth depth-anything/Depth-Anything-V2-Small-hf --out models/reference.json
+    --judge runs/judge/judge_head.pt runs/judge_aes/judge_head.pt runs/judge2/judge_head.pt \
+    runs/judge_aes2/judge_head.pt --blend runs/judge_blend.json --depth depth-anything/Depth-Anything-V2-Small-hf --out models/reference.json
 ```
 
 - 训练集、验证集、测试集：AADB、GAIC、KonIQ、TAD66K 用官方划分（GAIC 训练集再按图片哈希分出 12% 做验证）；SPAQ 的 ratio802 划分只有训练、验证两部分，验证部分（20%）当测试集用，训练集再留 10% 做验证；其余按 key 哈希划分。每个输出头在验证集上选最好的一轮，最后只在测试集上评一次。完整结果在 `models/LumaVision.metrics.json`。
@@ -118,7 +122,8 @@ python -m hf.coreml_check reference --vision-heads runs/vision/vision_heads.pt \
   - 数据：AVA 从 10% 子集换成完整的 255,502 张（逐个分片流式下载、提特征后删除，不占磁盘），TAD66K 从 16,604 张换成全部 66,327 张；AADB、KonIQ、SPAQ、场景、睁眼数据沿用。每个 token 位置先用 PCA 从 768 维降到 384 维（保留 89–99.6% 方差），全部特征才能放进内存；导出时 PCA 是模型里一层固定的线性变换。
   - 模型：一个所有输出头共用的主干（2 层、256 宽的小 Transformer，读 20 个 token），各数据集只对自己有标签的输出头算损失，按数据量的平方根混合采样，小数据集不会被 AVA 淹没；另训练一个只看审美数据（AVA + TAD66K）的更大主干（3 层、384 宽）。
   - 融合：每个输出头在验证集上从“旧头、共用主干、审美主干”的加权组合里选最好的（权重步长 0.25），只在测试集上评一次。结果每个头都比旧模型好：审美 AVA SRCC 0.644 → 0.683；场景宏平均召回 0.792 → 0.812；KonIQ 0.824 → 0.838；SPAQ（6 项平均）0.812 → 0.826；人像 0.558 → 0.573；光线条件 0.918 → 0.929；AADB（12 项平均）0.408 → 0.417。单独的共用主干只在审美、SPAQ 上更好，场景、人像、AADB 略差，所以按头融合而不是直接替换。
-  - 成本：4 核 CPU 上提特征约 3.5 小时（AVA 2.5 小时），共用主干训练约 40 分钟，审美主干约 85 分钟；LumaVision 增大约 16 MB（87 → 103 MB）；单次推理在 PyTorch CPU 上 41 → 53 ms（约 +30%），CI 模拟器里取景推理约 160 → 390 ms（模拟器走 CPU，机器之间也有波动）。取景调度按实测耗时自动拉长间隔，不会卡住取景；真机上的耗时还需要实测。结果在 `models/LumaJudge.metrics.json`，权重在 `models/heads/judge_head.pt`、`judge_aes_head.pt`、`judge_blend.json`。
+  - 第二轮（继续训练）：再训练两个主干，加入权重的指数滑动平均（EMA 0.999）和直接针对排序的批内相关性损失，换随机种子，各自停在验证集最好的一轮（之后开始过拟合）。五个候选（旧头 + 两轮各两个主干）重新按头融合，测试集上和第一轮相比：审美 AVA 0.683 → 0.689（最初 0.644）；人像 0.573 → 0.591；KonIQ 0.838 → 0.846；SPAQ 0.826 → 0.837；AADB 0.417 → 0.420；场景（0.812）和光线条件（0.929）持平。只保留第二轮两个主干会让场景、AADB、光线退回第一轮以下，所以四个主干都保留：LumaVision 再大约 23 MB，推理耗时基本不变（PyTorch CPU 约 53 ms）。
+  - 成本：4 核 CPU 上提特征约 3.5 小时（AVA 2.5 小时），共用主干训练约 40 分钟，审美主干约 85 分钟；LumaVision 增大约 16 MB（87 → 103 MB）；单次推理在 PyTorch CPU 上 41 → 53 ms（约 +30%），CI 模拟器里取景推理约 160 → 390 ms（模拟器走 CPU，机器之间也有波动）。取景调度按实测耗时自动拉长间隔，不会卡住取景；真机上的耗时还需要实测。结果在 `models/LumaJudge.metrics.json`，权重在 `models/heads/` 下的 `judge_head.pt`、`judge_aes_head.pt`、`judge2_head.pt`、`judge_aes2_head.pt` 和 `judge_blend.json`。
   - 没用上的：PARA（31k 张、带构图/色彩/光线等分项评分）的压缩包有密码，要签许可协议才能拿到，所以没有使用。
 - **取景模型怎么训练**（`hf/framing_feats.py`、`hf/train_framing.py`）：每张照片取整幅、人工标注的取景和若干“相机形状”（4:3、3:2、16:9、1:1）的合成取景（从人选取景的一半到 2.5 倍），每个取景单独过冻结骨干，保留类别 token 和 7×7 图块 token 平均成的 3×3 格子（模型能看到东西在画面哪里，这是旧构图头没有的）。上面是一个 2 层、256 宽的小 Transformer，四个输出：取景分（同图成对排序损失）、缩放（Huber 回归）、更广/保持/更紧三分类，外加不导出的“人选取景中心在哪”辅助目标。取景太小时不放大（长边至少 200 像素），以免模型靠模糊程度判断缩放。整幅照片的权重 ×3，因为相机画面最像整幅照片，而它们只占取景的 1/12：不加权时模型对整幅照片偏向“该拉远”，加权后“要更广”在整幅照片上只触发 3.5%。只用类别 token 的对照版本（第一轮设置）：缩放一样好（0.624），取景分差不少（GAIC 0.537），所以图块格子主要帮了取景排序。导出时取景分替换 `composition[0]`（拍后裁切选择用它），四个值另作 `framing` 输出给镜头选择用。4 核 CPU 上提取特征约 70 分钟，训练约 12 分钟。指标在 `models/LumaFraming.metrics.json`。
 - **局限**：骨干网络冻结；取景数据来自已经拍好的照片，标注只能表达“在这张照片里怎么裁”，所以模型几乎学不到“比整张照片更紧很多”（长焦那种推近），“要更紧”的判断很弱，长焦主要还是靠 App 自己的推近；真实相机画面（尤其超广角的畸变边缘）和这些照片有差距，没有在真机上验证；人像审美分来自 TAD66K 众包评分，不是专业摄影师；睁眼数据是合成人脸。要接近专业水平，需要有授权的专业作品集、专家评分和 App 内的真实选择，在 GPU 上做完整微调。

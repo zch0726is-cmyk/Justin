@@ -332,7 +332,19 @@ def selection_score(rep):
     return float(np.mean(vals)) if vals else 0.0
 
 
-def train(S, L, reducer, epochs=8, steps_per_epoch=600, batch=384, lr=4e-4, seed=0, log=print, width=256, layers=2):
+def pearson_loss(a, b):
+    """1 - Pearson correlation over the batch (pushes the ranking the metrics score)."""
+    import torch
+    a = a - a.mean()
+    b = b - b.mean()
+    return 1 - (a * b).sum() / (torch.sqrt((a * a).sum() * (b * b).sum()) + 1e-6)
+
+
+def train(S, L, reducer, epochs=8, steps_per_epoch=600, batch=384, lr=4e-4, seed=0, log=print, width=256, layers=2,
+          ckpt=None, corr=0.0, ema_decay=0.0):
+    """corr: weight of the batch correlation losses (AVA score and every z head);
+    ema_decay: keep an exponential moving average of the weights and select / return it;
+    ckpt: file written after every epoch, and resumed from when it exists."""
     import torch
     import torch.nn.functional as F
     torch.manual_seed(seed)
@@ -365,8 +377,22 @@ def train(S, L, reducer, epochs=8, steps_per_epoch=600, batch=384, lr=4e-4, seed
     total = epochs * steps_per_epoch
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=total, pct_start=0.08)
     best, state, history = -9.0, None, []
+    import copy
+    ema = copy.deepcopy(model).eval() if ema_decay else None
+    start_ep = 0
+    if ckpt is not None and Path(ckpt).exists():
+        c = torch.load(ckpt, map_location="cpu", weights_only=False)
+        model.load_state_dict(c["model"])
+        opt.load_state_dict(c["opt"])
+        sched.load_state_dict(c["sched"])
+        if ema is not None:
+            ema.load_state_dict(c["ema"])
+        rng.bit_generator.state = c["rng"]
+        torch.set_rng_state(c["torch_rng"])
+        best, state, history, start_ep = c["best"], c["state"], c["history"], c["epoch"] + 1
+        log(f"  resumed after epoch {c['epoch']} (best {best:.4f})")
     t0 = time.time()
-    for ep in range(epochs):
+    for ep in range(start_ep, epochs):
         model.train()
         tot = 0.0
         for _ in range(steps_per_epoch):
@@ -395,6 +421,9 @@ def train(S, L, reducer, epochs=8, steps_per_epoch=600, batch=384, lr=4e-4, seed
                     p = crowd_preference(mu, mu[j], sd, sd[j], nv, nv[j])
                     logit = o["pref"] - o["pref"][torch.from_numpy(j)]
                     loss = loss + 0.5 * F.binary_cross_entropy_with_logits(logit, torch.from_numpy(p.astype(np.float32)))
+                    if corr:
+                        score = (o["dist"] * torch.from_numpy(BINS.astype(np.float32))).sum(-1)
+                        loss = loss + corr * pearson_loss(score, torch.from_numpy(mu.astype(np.float32)))
                 for k in REG:
                     if k in lab:
                         y = (lab[k][rows] - np.array(norms[k][0], np.float32)) / np.array(norms[k][1], np.float32)
@@ -403,6 +432,12 @@ def train(S, L, reducer, epochs=8, steps_per_epoch=600, batch=384, lr=4e-4, seed
                             yt = torch.from_numpy(np.nan_to_num(y))
                             mt = torch.from_numpy(m.astype(np.float32))
                             loss = loss + (F.smooth_l1_loss(o[k], yt, reduction="none") * mt).sum() / mt.sum()
+                            if corr:
+                                for c_ in range(y.shape[1]):
+                                    mc = m[:, c_]
+                                    if mc.sum() > 8:
+                                        sel_ = torch.from_numpy(mc)
+                                        loss = loss + 0.3 * corr * pearson_loss(o[k][sel_, c_], yt[sel_, c_])
                 if "light" in lab:
                     y = lab["light"][rows]
                     m = y >= 0
@@ -416,14 +451,25 @@ def train(S, L, reducer, epochs=8, steps_per_epoch=600, batch=384, lr=4e-4, seed
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             sched.step()
+            if ema is not None:
+                with torch.no_grad():
+                    for pe, pm in zip(ema.parameters(), model.parameters()):
+                        pe.mul_(ema_decay).add_(pm.detach(), alpha=1 - ema_decay)
             tot += float(loss.detach())
-        rep = evaluate(model, S, L, norms, "val")
+        judged = ema if ema is not None else model
+        rep = evaluate(judged, S, L, norms, "val")
         sel = selection_score(rep)
         flat = {f"{n}.{k}": v for n, r in rep.items() for k, v in r.items() if not k.startswith("old_")}
         history.append({"epoch": ep, "loss": round(tot / steps_per_epoch, 4), "val_selection": round(sel, 4), **flat})
         log(f"  epoch {ep} loss {tot / steps_per_epoch:.3f} val {sel:.4f} {json.dumps(flat)} ({time.time() - t0:.0f} s)")
         if sel > best:
-            best, state = sel, {k: v.clone() for k, v in model.state_dict().items()}
+            best, state = sel, {k: v.clone() for k, v in judged.state_dict().items()}
+        if ckpt is not None:
+            torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
+                        "ema": ema.state_dict() if ema is not None else None, "rng": rng.bit_generator.state,
+                        "torch_rng": torch.get_rng_state(), "best": best, "state": state, "history": history,
+                        "epoch": ep}, str(ckpt) + ".tmp")
+            Path(str(ckpt) + ".tmp").replace(ckpt)
     model.load_state_dict(state)
     model.eval()
     return model, norms, history
@@ -464,6 +510,9 @@ def main(argv):
     ap.add_argument("--steps", type=int, default=600)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--pca", type=int, default=384, help="dimensions kept per token")
+    ap.add_argument("--corr", type=float, default=0.0, help="weight of the batch correlation losses")
+    ap.add_argument("--ema", type=float, default=0.0, help="EMA decay of the weights (0 = off)")
+    ap.add_argument("--lr", type=float, default=4e-4)
     ap.add_argument("--width", type=int, default=256)
     ap.add_argument("--layers", type=int, default=2)
     args = ap.parse_args(argv)
@@ -476,8 +525,10 @@ def main(argv):
     for s_ in S.values():
         s_.reduce(reducer)
     print(f"tokens in RAM ({time.time() - t0:.0f} s)", flush=True)
+    args.out.mkdir(parents=True, exist_ok=True)
     model, norms, history = train(S, L, reducer, args.epochs, args.steps, seed=args.seed, width=args.width,
-                                  layers=args.layers)
+                                  layers=args.layers, ckpt=args.out / "resume.pt", corr=args.corr,
+                                  ema_decay=args.ema, lr=args.lr)
     old = old_predictions(args.old_heads, S) if args.old_heads.exists() else None
     rep = {"test": evaluate(model, S, L, norms, "test", old), "val": evaluate(model, S, L, norms, "val", old),
            "photos": {n: {s: int((L[n]["split"] == s).sum()) for s in ("train", "val", "test")} for n in S},

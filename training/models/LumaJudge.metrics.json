@@ -1,5 +1,5 @@
 {
- "note": "hf/judge_feats.py + hf/train_judge.py + hf/blend_judge.py. judge = all heads on multi-level tokens (AVA full, TAD66K, AADB, KonIQ, SPAQ, scene, eyes); judge_aes = larger trunk on AVA + TAD66K only; blend = per-head weights over (old class-token heads, judge, judge_aes) chosen on validation, scored once on test. old_* = the previous heads on the same test photos.",
+ "note": "hf/judge_feats.py + hf/train_judge.py + hf/blend_judge.py. judge = all heads on multi-level tokens (AVA full, TAD66K, AADB, KonIQ, SPAQ, scene, eyes); judge_aes = larger trunk on AVA + TAD66K only; blend = per-head weights over (old class-token heads, judge, judge_aes) chosen on validation, scored once on test. old_* = the previous heads on the same test photos. Round 2 adds judge2 (multi-task, 320 wide) and judge_aes2 (aesthetic, 384 wide x 3), both with an EMA of the weights (0.999) and batch correlation losses, seed 1, stopped at their best validation epoch (judge2: epoch 3 by the overall score; judge_aes2: epoch 6 by AVA); the blend chooses over all five.",
  "photos": {
   "ava": {
    "train": 216002,
@@ -124,147 +124,6 @@
    "tad_tad_score_srcc": 0.3873,
    "light_acc": 0.8803,
    "old_light_acc": 0.8864
-  }
- },
- "blend": {
-  "scene": {
-   "sources": [
-    "scene"
-   ],
-   "weights": {
-    "old": 0.75,
-    "judge": 0.25,
-    "judge_aes": 0.0
-   },
-   "test_blend": 0.8118,
-   "test_each": {
-    "old": 0.7917,
-    "judge": 0.7875
-   }
-  },
-  "dist": {
-   "sources": [
-    "ava"
-   ],
-   "weights": {
-    "old": 0.0,
-    "judge": 0.5,
-    "judge_aes": 0.5
-   },
-   "test_blend": 0.683,
-   "test_each": {
-    "old": 0.6437,
-    "judge": 0.6709,
-    "judge_aes": 0.6773
-   }
-  },
-  "pref": {
-   "sources": [
-    "ava"
-   ],
-   "weights": {
-    "old": 0.0,
-    "judge": 0.5,
-    "judge_aes": 0.5
-   },
-   "test_blend": 0.6829,
-   "test_each": {
-    "old": 0.6434,
-    "judge": 0.6706,
-    "judge_aes": 0.6767
-   }
-  },
-  "aadb": {
-   "sources": [
-    "aadb"
-   ],
-   "weights": {
-    "old": 0.5,
-    "judge": 0.5,
-    "judge_aes": 0.0
-   },
-   "test_blend": 0.4171,
-   "test_each": {
-    "old": 0.4082,
-    "judge": 0.402
-   }
-  },
-  "spaq": {
-   "sources": [
-    "spaq"
-   ],
-   "weights": {
-    "old": 0.5,
-    "judge": 0.5,
-    "judge_aes": 0.0
-   },
-   "test_blend": 0.8263,
-   "test_each": {
-    "old": 0.8122,
-    "judge": 0.816
-   }
-  },
-  "koniq": {
-   "sources": [
-    "koniq"
-   ],
-   "weights": {
-    "old": 0.5,
-    "judge": 0.5,
-    "judge_aes": 0.0
-   },
-   "test_blend": 0.8383,
-   "test_each": {
-    "old": 0.8237,
-    "judge": 0.8206
-   }
-  },
-  "portrait": {
-   "sources": [
-    "tadall"
-   ],
-   "weights": {
-    "old": 0.25,
-    "judge": 0.25,
-    "judge_aes": 0.5
-   },
-   "test_blend": 0.5725,
-   "test_each": {
-    "old": 0.5576,
-    "judge": 0.5297,
-    "judge_aes": 0.5393
-   }
-  },
-  "light": {
-   "sources": [
-    "tadall",
-    "spaq"
-   ],
-   "weights": {
-    "old": 0.75,
-    "judge": 0.25,
-    "judge_aes": 0.0
-   },
-   "test_blend": 0.9286,
-   "test_each": {
-    "old": 0.9178,
-    "judge": 0.9242
-   }
-  },
-  "eyes": {
-   "sources": [
-    "eyes"
-   ],
-   "weights": {
-    "old": 1.0,
-    "judge": 0.0,
-    "judge_aes": 0.0
-   },
-   "test_blend": 1.0,
-   "test_each": {
-    "old": 1.0,
-    "judge": 1.0
-   }
   }
  },
  "judge_history": [
@@ -740,5 +599,302 @@
    "tadall.tad_tad_score_srcc": 0.4077,
    "tadall.light_acc": 0.866
   }
- ]
+ ],
+ "round1_blend": {
+  "scene": {
+   "sources": [
+    "scene"
+   ],
+   "weights": {
+    "old": 0.75,
+    "judge": 0.25,
+    "judge_aes": 0.0
+   },
+   "test_blend": 0.8118,
+   "test_each": {
+    "old": 0.7917,
+    "judge": 0.7875
+   }
+  },
+  "dist": {
+   "sources": [
+    "ava"
+   ],
+   "weights": {
+    "old": 0.0,
+    "judge": 0.5,
+    "judge_aes": 0.5
+   },
+   "test_blend": 0.683,
+   "test_each": {
+    "old": 0.6437,
+    "judge": 0.6709,
+    "judge_aes": 0.6773
+   }
+  },
+  "pref": {
+   "sources": [
+    "ava"
+   ],
+   "weights": {
+    "old": 0.0,
+    "judge": 0.5,
+    "judge_aes": 0.5
+   },
+   "test_blend": 0.6829,
+   "test_each": {
+    "old": 0.6434,
+    "judge": 0.6706,
+    "judge_aes": 0.6767
+   }
+  },
+  "aadb": {
+   "sources": [
+    "aadb"
+   ],
+   "weights": {
+    "old": 0.5,
+    "judge": 0.5,
+    "judge_aes": 0.0
+   },
+   "test_blend": 0.4171,
+   "test_each": {
+    "old": 0.4082,
+    "judge": 0.402
+   }
+  },
+  "spaq": {
+   "sources": [
+    "spaq"
+   ],
+   "weights": {
+    "old": 0.5,
+    "judge": 0.5,
+    "judge_aes": 0.0
+   },
+   "test_blend": 0.8263,
+   "test_each": {
+    "old": 0.8122,
+    "judge": 0.816
+   }
+  },
+  "koniq": {
+   "sources": [
+    "koniq"
+   ],
+   "weights": {
+    "old": 0.5,
+    "judge": 0.5,
+    "judge_aes": 0.0
+   },
+   "test_blend": 0.8383,
+   "test_each": {
+    "old": 0.8237,
+    "judge": 0.8206
+   }
+  },
+  "portrait": {
+   "sources": [
+    "tadall"
+   ],
+   "weights": {
+    "old": 0.25,
+    "judge": 0.25,
+    "judge_aes": 0.5
+   },
+   "test_blend": 0.5725,
+   "test_each": {
+    "old": 0.5576,
+    "judge": 0.5297,
+    "judge_aes": 0.5393
+   }
+  },
+  "light": {
+   "sources": [
+    "tadall",
+    "spaq"
+   ],
+   "weights": {
+    "old": 0.75,
+    "judge": 0.25,
+    "judge_aes": 0.0
+   },
+   "test_blend": 0.9286,
+   "test_each": {
+    "old": 0.9178,
+    "judge": 0.9242
+   }
+  },
+  "eyes": {
+   "sources": [
+    "eyes"
+   ],
+   "weights": {
+    "old": 1.0,
+    "judge": 0.0,
+    "judge_aes": 0.0
+   },
+   "test_blend": 1.0,
+   "test_each": {
+    "old": 1.0,
+    "judge": 1.0
+   }
+  }
+ },
+ "blend": {
+  "scene": {
+   "sources": [
+    "scene"
+   ],
+   "weights": {
+    "old": 0.75,
+    "judge": 0.25,
+    "judge_aes": 0.0,
+    "judge2": 0.0,
+    "judge_aes2": 0.0
+   },
+   "test_blend": 0.8118,
+   "test_each": {
+    "old": 0.7917,
+    "": 0.8019
+   }
+  },
+  "dist": {
+   "sources": [
+    "ava"
+   ],
+   "weights": {
+    "old": 0.0,
+    "judge": 0.0,
+    "judge_aes": 0.25,
+    "judge2": 0.25,
+    "judge_aes2": 0.5
+   },
+   "test_blend": 0.6886,
+   "test_each": {
+    "old": 0.6437,
+    "": 0.6823
+   }
+  },
+  "pref": {
+   "sources": [
+    "ava"
+   ],
+   "weights": {
+    "old": 0.0,
+    "judge": 0.0,
+    "judge_aes": 0.25,
+    "judge2": 0.25,
+    "judge_aes2": 0.5
+   },
+   "test_blend": 0.6879,
+   "test_each": {
+    "old": 0.6434,
+    "": 0.6814
+   }
+  },
+  "aadb": {
+   "sources": [
+    "aadb"
+   ],
+   "weights": {
+    "old": 0.5,
+    "judge": 0.25,
+    "judge_aes": 0.0,
+    "judge2": 0.25,
+    "judge_aes2": 0.0
+   },
+   "test_blend": 0.4203,
+   "test_each": {
+    "old": 0.4082,
+    "": 0.4045
+   }
+  },
+  "spaq": {
+   "sources": [
+    "spaq"
+   ],
+   "weights": {
+    "old": 0.25,
+    "judge": 0.0,
+    "judge_aes": 0.0,
+    "judge2": 0.75,
+    "judge_aes2": 0.0
+   },
+   "test_blend": 0.837,
+   "test_each": {
+    "old": 0.8122,
+    "": 0.8358
+   }
+  },
+  "koniq": {
+   "sources": [
+    "koniq"
+   ],
+   "weights": {
+    "old": 0.25,
+    "judge": 0.25,
+    "judge_aes": 0.0,
+    "judge2": 0.5,
+    "judge_aes2": 0.0
+   },
+   "test_blend": 0.8458,
+   "test_each": {
+    "old": 0.8237,
+    "": 0.8375
+   }
+  },
+  "portrait": {
+   "sources": [
+    "tadall"
+   ],
+   "weights": {
+    "old": 0.0,
+    "judge": 0.25,
+    "judge_aes": 0.25,
+    "judge2": 0.25,
+    "judge_aes2": 0.25
+   },
+   "test_blend": 0.5913,
+   "test_each": {
+    "old": 0.5576,
+    "": 0.5758
+   }
+  },
+  "light": {
+   "sources": [
+    "tadall",
+    "spaq"
+   ],
+   "weights": {
+    "old": 0.75,
+    "judge": 0.25,
+    "judge_aes": 0.0,
+    "judge2": 0.0,
+    "judge_aes2": 0.0
+   },
+   "test_blend": 0.9286,
+   "test_each": {
+    "old": 0.9178,
+    "": 0.9336
+   }
+  },
+  "eyes": {
+   "sources": [
+    "eyes"
+   ],
+   "weights": {
+    "old": 1.0,
+    "judge": 0.0,
+    "judge_aes": 0.0,
+    "judge2": 0.0,
+    "judge_aes2": 0.0
+   },
+   "test_blend": 1.0,
+   "test_each": {
+    "old": 1.0,
+    "": 1.0
+   }
+  }
+ }
 }
