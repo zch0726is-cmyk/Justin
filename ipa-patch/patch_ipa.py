@@ -10,7 +10,7 @@ Steps:
   2. Adds LC_LOAD_WEAK_DYLIB @executable_path/Frameworks/LumaFix.dylib and
      copies the dylib in (skip with --no-dylib).
   3. Optionally bundles compiled Core ML models (--model, repeatable:
-     LumaVision.mlmodelc, LumaDepth.mlmodelc), which
+     LumaVision.mlmodelc, LumaDepth.mlmodelc, LumaMotion.mlmodelc), which
      LumaFix runs alongside the app's own scene classification.
   4. Bumps CFBundleShortVersionString / CFBundleVersion.
 
@@ -35,7 +35,7 @@ APP = "Payload/Luma.app"
 EXECUTABLE = f"{APP}/Luma"
 DYLIB_NAME = "LumaFix.dylib"
 DYLIB_INSTALL = f"@executable_path/Frameworks/{DYLIB_NAME}"
-MODEL_NAMES = {"LumaVision.mlmodelc", "LumaDepth.mlmodelc", "LumaScene.mlmodelc"}
+MODEL_NAMES = {"LumaVision.mlmodelc", "LumaDepth.mlmodelc", "LumaMotion.mlmodelc", "LumaScene.mlmodelc"}
 TEXT_VMADDR = 0x100000000  # __TEXT maps file offset 0 here
 
 EXPECTED_VERSION = ("0.12.0", "11")
