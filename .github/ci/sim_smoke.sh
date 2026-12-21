@@ -51,6 +51,8 @@ for t in 5 10 20 40; do
     echo "t=${t}s: not running" >> "$report"
   fi
 done
+# What the screen looks like (the camera is black in the simulator; the controls are not).
+xcrun simctl io "$udid" screenshot build/logs/sim_screen.png > /dev/null 2>&1 && echo "screenshot: build/logs/sim_screen.png" >> "$report"
 echo "--- Luma errors/faults" >> "$report"
 xcrun simctl spawn "$udid" log show --last 3m --style compact \
   --predicate 'process == "Luma" AND (messageType == error OR messageType == fault)' 2>&1 | tail -25 >> "$report"
