@@ -234,8 +234,10 @@ static void LCShow(BOOL active, luma_box now, luma_compose_crop goal, double rat
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!gOverlay) return;
         BOOL covered = NO;  // another screen of the app (or 跟拍) is up: no guide
-        for (UIWindow *w in gOverlay.windowScene.windows)
-            if (w != gOverlay && w.rootViewController.presentedViewController) covered = YES;
+        for (UIWindow *w in gOverlay.windowScene.windows) {
+            UIViewController *p = w == gOverlay ? nil : w.rootViewController.presentedViewController;
+            if (p && p.modalPresentationStyle != UIModalPresentationPopover) covered = YES;
+        }
         if (!active || covered) {
             gOverlay.hidden = YES;
             return;
@@ -379,7 +381,8 @@ static void LCTap(double u, double v) {
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
     UIWindow *w = g.view.window;
-    if (!w.windowScene || w.rootViewController.presentedViewController) return NO;  // another screen is up
+    UIViewController *p = w.rootViewController.presentedViewController;
+    if (!w.windowScene || (p && p.modalPresentationStyle != UIModalPresentationPopover)) return NO;  // another screen is up
     return CGRectContainsPoint(LCPreviewRect(w.windowScene), [touch locationInView:nil]);
 }
 - (void)tapped:(UITapGestureRecognizer *)g {

@@ -167,6 +167,8 @@ typedef struct {
     double last_seen;        // time the subject was last tracked
     int hint_x, hint_y;      // -1 / 0 / +1: turn the phone left / right, up / down to keep the subject
     double min_f;            // smallest crop (keeps the output resolution), e.g. 0.5 of a 4K frame
+    double bx, by, bt;       // the last box seen and when (for the measured velocity)
+    double mvx, mvy;         // the subject's measured velocity (frame fractions / s, smoothed)
 } luma_follow;
 
 void luma_follow_reset(luma_follow *c, double min_f);

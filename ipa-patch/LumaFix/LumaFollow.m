@@ -24,6 +24,7 @@
 #import <UIKit/UIKit.h>
 #import <Vision/Vision.h>
 #import <os/lock.h>
+#import <objc/runtime.h>
 
 #import "LumaFixCommon.h"
 #import "LumaFollow.h"
@@ -695,10 +696,16 @@ static void LFPlaceEntry(void) {
     BOOL found;
     CGRect f = LFEntryFrame(scene, &found);
     gModeBarSeen |= found;
-    BOOL presenting = NO;
-    for (UIWindow *w in scene.windows)
-        if (w != gEntry && w.rootViewController.presentedViewController) presenting = YES;
-    gEntry.hidden = presenting || (gModeBarSeen && !found);
+    UIViewController *cover = nil;  // a screen the app put over the camera (popovers such as tips do not count)
+    for (UIWindow *w in scene.windows) {
+        UIViewController *p = w == gEntry ? nil : w.rootViewController.presentedViewController;
+        if (p && p.modalPresentationStyle != UIModalPresentationPopover) cover = p;
+    }
+    BOOL hide = cover != nil || (gModeBarSeen && !found);
+    if (hide != gEntry.hidden)
+        os_log(gLumaLog, "LumaFollow: entry %{public}s (%{public}s)", hide ? "hidden" : "shown",
+               cover ? class_getName([cover class]) : (gModeBarSeen && !found) ? "mode bar gone" : "camera screen");
+    gEntry.hidden = hide;
     if (!CGRectEqualToRect(f, gEntry.frame)) {
         gEntry.frame = f;
         gEntryButton.frame = CGRectMake(0, 0, f.size.width, f.size.height);

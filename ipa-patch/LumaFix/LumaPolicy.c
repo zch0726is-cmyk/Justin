@@ -409,10 +409,21 @@ void luma_follow_step(luma_follow *c, int seen, const luma_box *box, const luma_
         double lead_y = fmax(-0.08 * tf, fmin(0.08 * tf, 0.8 * my));
         tx = box->x + lead_x;
         ty = box->y + lead_y;
-        // the subject's predicted velocity, minus a small dead band (tracker noise is not motion)
-        double vx_ = mx / luma_motion_horizon[(int)kLeadHorizon], vy_ = my / luma_motion_horizon[(int)kLeadHorizon];
-        tvx = copysign(fmax(0.0, fabs(vx_) - 0.04), vx_);
-        tvy = copysign(fmax(0.0, fabs(vy_) - 0.04), vy_);
+        // feed-forward: the subject's MEASURED velocity (smoothed over ~0.2 s), so the damped camera
+        // keeps pace; the prediction only decides the lead. A small dead band: tracker noise is not motion.
+        int repeat = box->x == c->bx && box->y == c->by && now - c->bt < 0.1;  // the same box again (tracker runs at 15 Hz)
+        if (repeat) {
+            // no new measurement: keep the estimate
+        } else if (c->bt > 0 && now - c->bt > 1e-3 && now - c->bt < 0.5) {
+            double a = 1 - exp(-(now - c->bt) / 0.2);
+            c->mvx += a * ((box->x - c->bx) / (now - c->bt) - c->mvx);
+            c->mvy += a * ((box->y - c->by) / (now - c->bt) - c->mvy);
+        } else if (c->bt == 0 || now - c->bt >= 0.5) {
+            c->mvx = c->mvy = 0;
+        }
+        if (!repeat && now - c->bt > 1e-3) c->bx = box->x, c->by = box->y, c->bt = now;
+        tvx = copysign(fmax(0.0, fabs(c->mvx) - 0.04), c->mvx);
+        tvy = copysign(fmax(0.0, fabs(c->mvy) - 0.04), c->mvy);
         // the subject will leave the frame: ask for a pan (the crop cannot follow past the edge)
         const luma_box *far = &pred[LUMA_MOTION_H - 1];
         double ex = far->x, ey = far->y;
