@@ -10,6 +10,10 @@
               image size) are read out of each class zip, by range requests.
   dancetrack  noahcao/dancetrack: dancers (fast, erratic, many crossings), 20 fps,
               MOT gt.txt per sequence (train / val zips).
+  got10k      jinyoungkim/GoT-10k: 9,335 training videos of 480+ object classes at
+              10 fps, plus 180 validation videos whose classes are not in training
+              (used as test). One zip split in two parts (70 GB): read as one
+              stream, only groundtruth / absence / cover / meta_info per video.
 
 Output: motion_<source>.npz with one entry per track:
   boxes   concatenated (n, 4) cx, cy, w, h in units of the image HEIGHT
@@ -33,6 +37,8 @@ from pathlib import Path
 import numpy as np
 
 LASOT = "l-lt/LaSOT"
+GOT = "jinyoungkim/GoT-10k"
+GOT_PARTS = ["full_data.zip.partaa", "full_data.zip.partab"]
 DANCE = "noahcao/dancetrack"
 
 
@@ -109,6 +115,98 @@ def dancetrack(out: Path):
     return tracks
 
 
+class _Concat(io.RawIOBase):
+    """Several remote files read as one seekable stream (a zip split with `split`)."""
+
+    def __init__(self, repo, parts):
+        from huggingface_hub import HfFileSystem
+        fs = HfFileSystem()
+        paths = [f"datasets/{repo}/{p}" for p in parts]
+        self.f = [fs.open(p, "rb", block_size=1 << 18) for p in paths]
+        self.sizes = [fs.size(p) for p in paths]
+        self.total = sum(self.sizes)
+        self.pos = 0
+
+    def seekable(self):
+        return True
+
+    def readable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, off, whence=0):
+        self.pos = off if whence == 0 else self.pos + off if whence == 1 else self.total + off
+        return self.pos
+
+    def readinto(self, b):
+        n, out = len(b), 0
+        while n > 0 and self.pos < self.total:
+            i, base = 0, 0
+            while self.pos >= base + self.sizes[i]:
+                base += self.sizes[i]
+                i += 1
+            self.f[i].seek(self.pos - base)
+            chunk = self.f[i].read(min(n, base + self.sizes[i] - self.pos))
+            if not chunk:
+                break
+            b[out:out + len(chunk)] = chunk
+            out += len(chunk)
+            self.pos += len(chunk)
+            n -= len(chunk)
+        return out
+
+
+def got10k(out: Path, workers=8):
+    import re
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    local = threading.local()
+
+    def zf():
+        if not hasattr(local, "z"):
+            local.z = zipfile.ZipFile(io.BufferedReader(_Concat(GOT, GOT_PARTS), buffer_size=1 << 16))
+        return local.z
+
+    seqs = sorted(n[:-len("groundtruth.txt")] for n in zf().namelist()
+                  if n.endswith("groundtruth.txt") and not n.startswith("test/"))
+
+    def one(root):
+        z = zf()
+        try:
+            gt = np.loadtxt(io.StringIO(z.read(root + "groundtruth.txt").decode()), delimiter=",", ndmin=2)
+            meta = z.read(root + "meta_info.ini").decode(errors="replace")
+            m = re.search(r"resolution:\s*\((\d+),\s*(\d+)\)", meta)
+            W, H = (int(m.group(1)), int(m.group(2))) if m else (1280, 720)
+            cls = (re.search(r"object_class:\s*(.*)", meta) or [None, "?"])[1].strip()
+            hidden = np.zeros(len(gt), bool)
+            for lab, bad in (("absence.label", lambda v: v > 0), ("cover.label", lambda v: v == 0)):
+                try:
+                    v = np.array([int(x) for x in z.read(root + lab).decode().split()])[:len(gt)]
+                    hidden[:len(v)] |= bad(v)
+                except (KeyError, ValueError):
+                    pass
+        except Exception as e:
+            print(f"skip {root}: {e}", flush=True)
+            return None
+        x, y, w, h = gt.T
+        box = np.stack([(x + w / 2) / H, (y + h / 2) / H, w / H, h / H], 1).astype(np.float32)
+        box[hidden | (w <= 1) | (h <= 1)] = np.nan
+        split = "test" if root.startswith("val/") else "train"
+        return {"name": "got10k/" + root.strip("/"), "cls": cls, "fps": 10.0, "aspect": W / H, "split": split,
+                "boxes": box}
+
+    tracks = []
+    with ThreadPoolExecutor(workers) as pool:
+        for i, t in enumerate(pool.map(one, seqs)):
+            if t is not None:
+                tracks.append(t)
+            if i % 500 == 0:
+                print(f"got10k {i}/{len(seqs)}", flush=True)
+    return tracks
+
+
 def save(tracks, path: Path):
     lens = [len(t["boxes"]) for t in tracks]
     np.savez_compressed(path, boxes=np.concatenate([t["boxes"] for t in tracks]),
@@ -124,10 +222,10 @@ def save(tracks, path: Path):
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--only", nargs="*", default=["lasot", "dancetrack"])
+    ap.add_argument("--only", nargs="*", default=["lasot", "dancetrack", "got10k"])
     args = ap.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
-    for name, fn in (("lasot", lasot), ("dancetrack", dancetrack)):
+    for name, fn in (("lasot", lasot), ("dancetrack", dancetrack), ("got10k", got10k)):
         if name in args.only and not (args.out / f"motion_{name}.npz").exists():
             info = save(fn(args.out), args.out / f"motion_{name}.npz")
             print(name, json.dumps(info), flush=True)

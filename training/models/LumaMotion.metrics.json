@@ -1,237 +1,820 @@
 {
- "horizons_s": [
-  0.2,
-  0.4,
-  0.6,
-  1.0
+ "val_ranking": [
+  {
+   "members": [
+    "motion_c",
+    "motion_d",
+    "motion_d2"
+   ],
+   "val_mean_centre_err": 0.3398
+  },
+  {
+   "members": [
+    "motion_a",
+    "motion_c",
+    "motion_d",
+    "motion_d2"
+   ],
+   "val_mean_centre_err": 0.3405
+  },
+  {
+   "members": [
+    "motion_c",
+    "motion_d"
+   ],
+   "val_mean_centre_err": 0.3407
+  },
+  {
+   "members": [
+    "motion_a",
+    "motion_d",
+    "motion_d2"
+   ],
+   "val_mean_centre_err": 0.3407
+  },
+  {
+   "members": [
+    "motion_d",
+    "motion_d2"
+   ],
+   "val_mean_centre_err": 0.341
+  },
+  {
+   "members": [
+    "motion_c",
+    "motion_d2"
+   ],
+   "val_mean_centre_err": 0.341
+  },
+  {
+   "members": [
+    "motion_a",
+    "motion_c",
+    "motion_d"
+   ],
+   "val_mean_centre_err": 0.3418
+  },
+  {
+   "members": [
+    "motion_a",
+    "motion_c",
+    "motion_d2"
+   ],
+   "val_mean_centre_err": 0.342
+  }
+ ],
+ "chosen": [
+  "motion_c",
+  "motion_d",
+  "motion_d2"
  ],
  "test": {
-  "LumaMotion": {
+  "ensemble": {
    "centre_err_sizes": [
-    0.1711,
-    0.3096,
-    0.4165,
-    0.5833
+    0.153,
+    0.2844,
+    0.3892,
+    0.5501
    ],
    "centre_err_pct_height": [
-    2.584,
-    4.62,
-    6.231,
-    8.741
+    2.453,
+    4.45,
+    6.047,
+    8.501
    ],
    "median_centre_err_sizes": [
-    0.0661,
-    0.1215,
-    0.17,
-    0.2511
+    0.063,
+    0.1167,
+    0.163,
+    0.2409
    ],
    "size_err_log": [
-    0.0555,
-    0.0787,
-    0.0947,
-    0.1185
+    0.0531,
+    0.0757,
+    0.0913,
+    0.1151
    ],
    "inside_1sigma": [
-    0.563,
-    0.556,
+    0.555,
+    0.557,
     0.56,
-    0.567
+    0.561
+   ]
+  },
+  "motion_a": {
+   "centre_err_sizes": [
+    0.1614,
+    0.2955,
+    0.4001,
+    0.5625
+   ],
+   "centre_err_pct_height": [
+    2.526,
+    4.552,
+    6.163,
+    8.656
+   ],
+   "median_centre_err_sizes": [
+    0.0641,
+    0.1192,
+    0.1662,
+    0.2471
+   ],
+   "size_err_log": [
+    0.054,
+    0.077,
+    0.0928,
+    0.1169
+   ]
+  },
+  "motion_c": {
+   "centre_err_sizes": [
+    0.1564,
+    0.2901,
+    0.3947,
+    0.5561
+   ],
+   "centre_err_pct_height": [
+    2.482,
+    4.506,
+    6.117,
+    8.591
+   ],
+   "median_centre_err_sizes": [
+    0.0637,
+    0.1183,
+    0.1652,
+    0.2451
+   ],
+   "size_err_log": [
+    0.0535,
+    0.0764,
+    0.0922,
+    0.1161
+   ]
+  },
+  "motion_d": {
+   "centre_err_sizes": [
+    0.1553,
+    0.2883,
+    0.3949,
+    0.5576
+   ],
+   "centre_err_pct_height": [
+    2.493,
+    4.5,
+    6.111,
+    8.584
+   ],
+   "median_centre_err_sizes": [
+    0.0639,
+    0.1176,
+    0.1641,
+    0.2426
+   ],
+   "size_err_log": [
+    0.0537,
+    0.0764,
+    0.0921,
+    0.1159
+   ]
+  },
+  "motion_d2": {
+   "centre_err_sizes": [
+    0.1549,
+    0.2874,
+    0.3935,
+    0.5564
+   ],
+   "centre_err_pct_height": [
+    2.488,
+    4.495,
+    6.1,
+    8.571
+   ],
+   "median_centre_err_sizes": [
+    0.0638,
+    0.1177,
+    0.1634,
+    0.241
+   ],
+   "size_err_log": [
+    0.0536,
+    0.0763,
+    0.0921,
+    0.116
+   ]
+  },
+  "previous_LumaMotion": {
+   "centre_err_sizes": [
+    0.1646,
+    0.2987,
+    0.4025,
+    0.5645
+   ],
+   "centre_err_pct_height": [
+    2.559,
+    4.584,
+    6.188,
+    8.685
+   ],
+   "median_centre_err_sizes": [
+    0.0644,
+    0.1188,
+    0.1662,
+    0.2456
+   ],
+   "size_err_log": [
+    0.0543,
+    0.0772,
+    0.0932,
+    0.1173
    ]
   },
   "stay": {
    "centre_err_sizes": [
-    0.2202,
-    0.3704,
-    0.4806,
-    0.6508
+    0.2121,
+    0.3574,
+    0.4641,
+    0.6293
    ],
    "centre_err_pct_height": [
-    3.21,
-    5.406,
-    7.053,
-    9.608
+    3.178,
+    5.357,
+    6.995,
+    9.538
    ],
    "median_centre_err_sizes": [
-    0.0826,
-    0.1417,
-    0.1894,
-    0.2676
+    0.0806,
+    0.1385,
+    0.185,
+    0.2615
    ],
    "size_err_log": [
-    0.0585,
-    0.0833,
-    0.1006,
-    0.1262
+    0.0574,
+    0.0819,
+    0.0992,
+    0.1252
    ]
   },
   "const_velocity_0.2s": {
    "centre_err_sizes": [
-    0.2307,
-    0.478,
-    0.7188,
-    1.1937
+    0.2215,
+    0.4594,
+    0.691,
+    1.1487
    ],
    "centre_err_pct_height": [
-    3.406,
-    6.973,
-    10.464,
-    17.383
+    3.365,
+    6.894,
+    10.354,
+    17.213
    ],
    "median_centre_err_sizes": [
-    0.0816,
-    0.1644,
-    0.2494,
-    0.428
+    0.0794,
+    0.1606,
+    0.244,
+    0.4182
    ],
    "size_err_log": [
-    0.0838,
-    0.1484,
-    0.21,
-    0.3301
+    0.0815,
+    0.1444,
+    0.2046,
+    0.322
    ]
   },
   "const_velocity_0.4s": {
    "centre_err_sizes": [
-    0.2382,
-    0.4601,
-    0.6692,
-    1.081
+    0.229,
+    0.443,
+    0.645,
+    1.0426
    ],
    "centre_err_pct_height": [
-    3.481,
-    6.699,
-    9.753,
-    15.787
+    3.441,
+    6.629,
+    9.662,
+    15.648
    ],
    "median_centre_err_sizes": [
-    0.0821,
-    0.1579,
-    0.2347,
-    0.3915
+    0.08,
+    0.1543,
+    0.2297,
+    0.3833
    ],
    "size_err_log": [
-    0.0741,
-    0.1235,
-    0.169,
-    0.2569
+    0.0722,
+    0.1203,
+    0.1649,
+    0.2512
    ]
   }
  },
- "samples": {
-  "train": 1393220,
-  "val": 35979,
-  "test": 111686
- },
  "test_by_source": {
   "dancetrack": {
-   "LumaMotion": {
+   "ensemble": {
     "centre_err_sizes": [
-     0.0743,
-     0.1312,
-     0.181,
-     0.2736
+     0.0728,
+     0.1292,
+     0.1791,
+     0.2714
     ],
     "centre_err_pct_height": [
-     1.605,
-     2.818,
-     3.874,
-     5.81
+     1.579,
+     2.786,
+     3.843,
+     5.777
     ],
     "median_centre_err_sizes": [
-     0.0542,
-     0.0976,
-     0.1343,
-     0.1958
+     0.053,
+     0.0959,
+     0.1322,
+     0.1922
     ],
     "size_err_log": [
-     0.0662,
-     0.0912,
-     0.1051,
-     0.1231
+     0.0649,
+     0.0905,
+     0.1042,
+     0.1223
     ]
    },
+   "n": 33595,
    "const_velocity_0.2s": {
     "centre_err_sizes": [
-     0.0949,
-     0.1865,
-     0.2767,
-     0.4656
+     0.095,
+     0.1868,
+     0.2772,
+     0.466
     ],
     "centre_err_pct_height": [
-     2.055,
-     4.017,
-     5.951,
-     9.984
+     2.061,
+     4.035,
+     5.979,
+     10.024
     ],
     "median_centre_err_sizes": [
-     0.0699,
-     0.1395,
-     0.2073,
+     0.07,
+     0.1396,
+     0.2075,
      0.3511
     ],
     "size_err_log": [
-     0.1051,
-     0.1865,
-     0.2613,
-     0.4055
+     0.1049,
+     0.1863,
+     0.2611,
+     0.4048
     ]
    },
-   "n": 34951
-  },
-  "lasot": {
-   "LumaMotion": {
+   "previous_LumaMotion": {
     "centre_err_sizes": [
-     0.2152,
-     0.3908,
-     0.5237,
-     0.7244
+     0.0743,
+     0.1312,
+     0.1808,
+     0.2731
     ],
     "centre_err_pct_height": [
-     3.03,
-     5.441,
-     7.305,
-     10.076
+     1.61,
+     2.827,
+     3.883,
+     5.82
     ],
     "median_centre_err_sizes": [
-     0.0751,
-     0.141,
-     0.1999,
-     0.2966
+     0.0543,
+     0.0977,
+     0.1343,
+     0.1956
     ],
     "size_err_log": [
-     0.0506,
-     0.073,
-     0.0899,
-     0.1165
+     0.0663,
+     0.0914,
+     0.1053,
+     0.1232
+    ]
+   }
+  },
+  "got10k": {
+   "ensemble": {
+    "centre_err_sizes": [
+     0.0999,
+     0.1833,
+     0.2469,
+     0.35
+    ],
+    "centre_err_pct_height": [
+     2.394,
+     4.399,
+     5.946,
+     8.271
+    ],
+    "median_centre_err_sizes": [
+     0.0418,
+     0.083,
+     0.1173,
+     0.1763
+    ],
+    "size_err_log": [
+     0.0363,
+     0.0561,
+     0.074,
+     0.1036
     ]
    },
+   "n": 6052,
    "const_velocity_0.2s": {
     "centre_err_sizes": [
-     0.2925,
-     0.6108,
-     0.9201,
-     1.5253
+     0.1395,
+     0.2907,
+     0.4347,
+     0.7315
     ],
     "centre_err_pct_height": [
-     4.022,
-     8.32,
-     12.52,
-     20.753
+     3.174,
+     6.592,
+     9.956,
+     16.645
     ],
     "median_centre_err_sizes": [
-     0.09,
-     0.1853,
-     0.2866,
-     0.4952
+     0.0502,
+     0.1093,
+     0.1698,
+     0.2945
     ],
     "size_err_log": [
-     0.0741,
-     0.1311,
-     0.1866,
-     0.2958
+     0.0537,
+     0.0978,
+     0.1415,
+     0.2297
     ]
    },
-   "n": 76735
+   "previous_LumaMotion": {
+    "centre_err_sizes": [
+     0.1062,
+     0.1934,
+     0.2588,
+     0.3618
+    ],
+    "centre_err_pct_height": [
+     2.485,
+     4.521,
+     6.095,
+     8.465
+    ],
+    "median_centre_err_sizes": [
+     0.043,
+     0.0842,
+     0.1185,
+     0.1787
+    ],
+    "size_err_log": [
+     0.0382,
+     0.0583,
+     0.0771,
+     0.1075
+    ]
+   }
+  },
+  "lasot": {
+   "ensemble": {
+    "centre_err_sizes": [
+     0.1931,
+     0.3619,
+     0.4945,
+     0.6908
+    ],
+    "centre_err_pct_height": [
+     2.849,
+     5.198,
+     7.04,
+     9.736
+    ],
+    "median_centre_err_sizes": [
+     0.0726,
+     0.137,
+     0.1929,
+     0.2854
+    ],
+    "size_err_log": [
+     0.0492,
+     0.0707,
+     0.0869,
+     0.1127
+    ]
+   },
+   "n": 75194,
+   "const_velocity_0.2s": {
+    "centre_err_sizes": [
+     0.2846,
+     0.5947,
+     0.8965,
+     1.4873
+    ],
+    "centre_err_pct_height": [
+     3.963,
+     8.195,
+     12.34,
+     20.47
+    ],
+    "median_centre_err_sizes": [
+     0.0889,
+     0.1825,
+     0.2823,
+     0.4877
+    ],
+    "size_err_log": [
+     0.0733,
+     0.1295,
+     0.1844,
+     0.2925
+    ]
+   },
+   "previous_LumaMotion": {
+    "centre_err_sizes": [
+     0.2097,
+     0.3821,
+     0.513,
+     0.711
+    ],
+    "centre_err_pct_height": [
+     2.989,
+     5.374,
+     7.225,
+     9.983
+    ],
+    "median_centre_err_sizes": [
+     0.074,
+     0.1392,
+     0.1972,
+     0.2925
+    ],
+    "size_err_log": [
+     0.0502,
+     0.0723,
+     0.0891,
+     0.1154
+    ]
+   }
   }
- }
+ },
+ "runs": {
+  "motion_a": {
+   "config": {
+    "hist": 16,
+    "modes": 1,
+    "hidden": 256,
+    "blocks": 3,
+    "epochs": 20,
+    "sources": [
+     "lasot",
+     "dancetrack",
+     "got10k"
+    ],
+    "point": false
+   },
+   "test_centre_err_sizes": {
+    "LumaMotion": [
+     0.1614,
+     0.2955,
+     0.4001,
+     0.5625
+    ],
+    "previous_LumaMotion": [
+     0.1646,
+     0.2987,
+     0.4025,
+     0.5645
+    ],
+    "stay": [
+     0.2121,
+     0.3574,
+     0.4641,
+     0.6293
+    ],
+    "const_velocity_0.2s": [
+     0.2215,
+     0.4594,
+     0.691,
+     1.1487
+    ],
+    "const_velocity_0.4s": [
+     0.229,
+     0.443,
+     0.645,
+     1.0426
+    ]
+   }
+  },
+  "motion_b": {
+   "config": {
+    "hist": 24,
+    "modes": 4,
+    "hidden": 384,
+    "blocks": 4,
+    "epochs": 20,
+    "sources": [
+     "lasot",
+     "dancetrack",
+     "got10k"
+    ],
+    "point": false
+   },
+   "test_centre_err_sizes": {
+    "LumaMotion": [
+     0.1629,
+     0.3052,
+     0.4172,
+     0.5803
+    ],
+    "LumaMotion_mixture_mean": [
+     0.1563,
+     0.2882,
+     0.3923,
+     0.553
+    ],
+    "LumaMotion_best_of_modes_oracle": [
+     0.1347,
+     0.2161,
+     0.2733,
+     0.4107
+    ],
+    "previous_LumaMotion": [
+     0.1646,
+     0.2987,
+     0.4025,
+     0.5645
+    ],
+    "stay": [
+     0.2121,
+     0.3574,
+     0.4641,
+     0.6293
+    ],
+    "const_velocity_0.2s": [
+     0.2215,
+     0.4594,
+     0.691,
+     1.1487
+    ],
+    "const_velocity_0.4s": [
+     0.229,
+     0.443,
+     0.645,
+     1.0426
+    ]
+   }
+  },
+  "motion_c": {
+   "config": {
+    "hist": 16,
+    "modes": 4,
+    "hidden": 384,
+    "blocks": 4,
+    "epochs": 20,
+    "sources": [
+     "lasot",
+     "dancetrack",
+     "got10k"
+    ],
+    "point": false
+   },
+   "test_centre_err_sizes": {
+    "LumaMotion": [
+     0.1626,
+     0.3058,
+     0.4176,
+     0.582
+    ],
+    "LumaMotion_mixture_mean": [
+     0.1564,
+     0.2901,
+     0.3947,
+     0.5561
+    ],
+    "LumaMotion_best_of_modes_oracle": [
+     0.1344,
+     0.217,
+     0.2755,
+     0.4132
+    ],
+    "previous_LumaMotion": [
+     0.1646,
+     0.2987,
+     0.4025,
+     0.5645
+    ],
+    "stay": [
+     0.2121,
+     0.3574,
+     0.4641,
+     0.6293
+    ],
+    "const_velocity_0.2s": [
+     0.2215,
+     0.4594,
+     0.691,
+     1.1487
+    ],
+    "const_velocity_0.4s": [
+     0.229,
+     0.443,
+     0.645,
+     1.0426
+    ]
+   }
+  },
+  "motion_d": {
+   "config": {
+    "hist": 16,
+    "modes": 1,
+    "hidden": 384,
+    "blocks": 4,
+    "epochs": 20,
+    "sources": [
+     "lasot",
+     "dancetrack",
+     "got10k"
+    ],
+    "point": true
+   },
+   "test_centre_err_sizes": {
+    "LumaMotion": [
+     0.1553,
+     0.2883,
+     0.3949,
+     0.5576
+    ],
+    "previous_LumaMotion": [
+     0.1646,
+     0.2987,
+     0.4025,
+     0.5645
+    ],
+    "stay": [
+     0.2121,
+     0.3574,
+     0.4641,
+     0.6293
+    ],
+    "const_velocity_0.2s": [
+     0.2215,
+     0.4594,
+     0.691,
+     1.1487
+    ],
+    "const_velocity_0.4s": [
+     0.229,
+     0.443,
+     0.645,
+     1.0426
+    ]
+   }
+  },
+  "motion_d2": {
+   "config": {
+    "hist": 16,
+    "modes": 1,
+    "hidden": 384,
+    "blocks": 4,
+    "epochs": 20,
+    "sources": [
+     "lasot",
+     "dancetrack",
+     "got10k"
+    ],
+    "point": true
+   },
+   "test_centre_err_sizes": {
+    "LumaMotion": [
+     0.1549,
+     0.2874,
+     0.3935,
+     0.5564
+    ],
+    "previous_LumaMotion": [
+     0.1646,
+     0.2987,
+     0.4025,
+     0.5645
+    ],
+    "stay": [
+     0.2121,
+     0.3574,
+     0.4641,
+     0.6293
+    ],
+    "const_velocity_0.2s": [
+     0.2215,
+     0.4594,
+     0.691,
+     1.1487
+    ],
+    "const_velocity_0.4s": [
+     0.229,
+     0.443,
+     0.645,
+     1.0426
+    ]
+   }
+  }
+ },
+ "note": "Round 2 of LumaMotion: + GOT-10k (9,335 training videos); runs A (more data only), B/C (4 trajectory modes, 384x4, history 1.6 s / 1.07 s), D/D2 (distance loss on the point prediction, two seeds); the ensemble of C, D, D2 was chosen on validation and scored once on test, on the same anchors as the previous model."
 }

@@ -39,7 +39,19 @@ N_IN = HIST * 4 + 4
 N_OUT = len(HORIZONS) * 3
 
 
-def load(data: Path, sources=("lasot", "dancetrack")):
+def set_hist(h: int):
+    """History length in 15 Hz steps (the app builds the same with LUMA_MOTION_HIST)."""
+    global HIST, N_IN
+    HIST, N_IN = h, h * 4 + 4
+
+
+def slice_hist(X, h):
+    """Features of a longer history -> those of the last h steps (all are relative to the latest box)."""
+    hx = (X.shape[1] - 4) // 4
+    return np.concatenate([X[:, (hx - h) * 4:hx * 4], X[:, hx * 4:]], 1)
+
+
+def load(data: Path, sources=("lasot", "dancetrack", "got10k")):
     tracks = []
     for s in sources:
         p = data / f"motion_{s}.npz"
@@ -162,41 +174,101 @@ def errors(pred, Y, S):
             "size_err_log": [round(float(v), 4) for v in np.abs(p[:, :, 2] - y[:, :, 2]).mean(0)]}
 
 
-def build_model(hidden=256):
+def build_model(hidden=256, blocks=3, modes=1, n_in=None):
+    """modes = 1: one Gaussian per output (the first LumaMotion). modes > 1: a mixture of whole
+    trajectories (keeps going / stops / turns ...), each with its own probability; the
+    forward pass returns the most likely one in the single-Gaussian layout, so the app does
+    not change. mixture(x) gives all of them (training, evaluation)."""
     import torch
     import torch.nn as nn
+    n_in = n_in or N_IN
 
     class LumaMotion(nn.Module):
         def __init__(self):
             super().__init__()
-            self.inp = nn.Linear(N_IN, hidden)
+            self.modes = modes
+            self.inp = nn.Linear(n_in, hidden)
             self.blocks = nn.ModuleList([nn.Sequential(nn.LayerNorm(hidden), nn.Linear(hidden, hidden), nn.GELU(),
-                                                       nn.Linear(hidden, hidden)) for _ in range(3)])
-            self.out = nn.Sequential(nn.LayerNorm(hidden), nn.Linear(hidden, 2 * N_OUT))
-            self.register_buffer("x_mu", torch.zeros(N_IN))
-            self.register_buffer("x_sd", torch.ones(N_IN))
+                                                       nn.Linear(hidden, hidden)) for _ in range(blocks)])
+            self.out = nn.Sequential(nn.LayerNorm(hidden), nn.Linear(hidden, modes * 2 * N_OUT + (modes if modes > 1 else 0)))
+            self.register_buffer("x_mu", torch.zeros(n_in))
+            self.register_buffer("x_sd", torch.ones(n_in))
 
-        def forward(self, x):  # (B, N_IN) -> (B, 2 * N_OUT): means, then log-variances
+        def mixture(self, x):
+            """-> means (B, K, N_OUT), log-variances (B, K, N_OUT), mode logits (B, K)."""
             h = self.inp((x - self.x_mu) / self.x_sd)
             for b in self.blocks:
                 h = h + b(h)
             o = self.out(h)
-            return torch.cat([o[:, :N_OUT], o[:, N_OUT:].clamp(-8, 6)], 1)
+            K = self.modes
+            mu = o[:, :K * N_OUT].reshape(-1, K, N_OUT)
+            lv = o[:, K * N_OUT:2 * K * N_OUT].reshape(-1, K, N_OUT).clamp(-8, 6)
+            logit = o[:, 2 * K * N_OUT:] if K > 1 else torch.zeros(o.shape[0], 1)
+            return mu, lv, logit
+
+        def forward(self, x):  # (B, N_IN) -> (B, 2 * N_OUT): the most likely trajectory, its log-variances
+            mu, lv, logit = self.mixture(x)
+            if self.modes == 1:
+                return torch.cat([mu[:, 0], lv[:, 0]], 1)
+            # one-hot of the most likely mode, without gather (exports to Core ML as plain ops)
+            w = (logit >= logit.max(1, keepdim=True).values).float()
+            w = w / w.sum(1, keepdim=True)
+            return torch.cat([(mu * w[:, :, None]).sum(1), (lv * w[:, :, None]).sum(1)], 1)
 
     return LumaMotion()
 
 
-def train(Xtr, Ytr, Xva, Yva, Sva, epochs=25, seed=0, log=print):
+def nll(m, x, y):
+    """Negative log-likelihood of whole future trajectories under the model's mixture."""
+    import torch
+    mu, lv, logit = m.mixture(x)
+    ll = -0.5 * (lv + (y[:, None] - mu) ** 2 * torch.exp(-lv)).sum(-1)  # (B, K), up to a constant
+    return -(torch.logsumexp(torch.log_softmax(logit, 1) + ll, 1)).mean() / N_OUT
+
+
+def predict_all(m, X, batch=65536):
+    """-> most likely trajectory (n, 2 N_OUT), mixture mean (n, N_OUT), best-of-modes oracle input."""
+    import torch
+    outs, means, mus, ps = [], [], [], []
+    with torch.no_grad():
+        for i in range(0, len(X), batch):
+            x = torch.from_numpy(X[i:i + batch])
+            mu, lv, logit = m.mixture(x)
+            p = torch.softmax(logit, 1)
+            outs.append(m(x).numpy())
+            means.append((mu * p[:, :, None]).sum(1).numpy())
+            mus.append(mu.numpy())
+            ps.append(p.numpy())
+    return np.concatenate(outs), np.concatenate(means), np.concatenate(mus), np.concatenate(ps)
+
+
+def point_loss(m, x, y):
+    """The error the metrics report, minimised directly: Euclidean centre distance per horizon plus
+    the size error, on the point prediction (mode 0); its uncertainty is learned by the Gaussian
+    NLL around the (detached) point, so the variance does not bend the point."""
+    import torch
+    mu, lv, _ = m.mixture(x)
+    p, lv = mu[:, 0], lv[:, 0]
+    P = p.reshape(-1, len(HORIZONS), 3)
+    Y = y.reshape(-1, len(HORIZONS), 3)
+    dist = torch.sqrt(((P[..., :2] - Y[..., :2]) ** 2).sum(-1) + 1e-6).mean() + (P[..., 2] - Y[..., 2]).abs().mean()
+    nll_ = (0.5 * (lv + (y - p.detach()) ** 2 * torch.exp(-lv))).mean()
+    return dist + 0.2 * nll_
+
+
+def train(Xtr, Ytr, Xva, Yva, Sva, epochs=25, seed=0, log=print, hidden=256, blocks=3, modes=1, lr=1e-3,
+          point=False):
     import torch
     torch.manual_seed(seed)
     torch.set_num_threads(4)
-    m = build_model()
+    m = build_model(hidden, blocks, modes, Xtr.shape[1])
     m.x_mu.copy_(torch.from_numpy(Xtr.mean(0)))
     m.x_sd.copy_(torch.from_numpy(Xtr.std(0) + 1e-3))
     Xt, Yt = torch.from_numpy(Xtr), torch.from_numpy(np.clip(Ytr, -20, 20))
-    opt = torch.optim.AdamW(m.parameters(), lr=1e-3, weight_decay=1e-4)
+    hist = (Xtr.shape[1] - 4) // 4
+    opt = torch.optim.AdamW(m.parameters(), lr=lr, weight_decay=1e-4)
     steps = epochs * (len(Xt) // 1024)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=1e-3, total_steps=steps)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps)
     rng = np.random.default_rng(seed)
     best, state = 1e9, None
     t0 = time.time()
@@ -205,26 +277,23 @@ def train(Xtr, Ytr, Xva, Yva, Sva, epochs=25, seed=0, log=print):
         perm = rng.permutation(len(Xt))
         for i in range(0, len(perm) - 1023, 1024):
             b = torch.from_numpy(perm[i:i + 1024])
-            x = Xt[b]
+            x = Xt[b].clone()
             # tracker jitter: 2 % of the subject size on the history (the latest box is the reference, kept exact)
-            x = x.clone()
-            noise = 0.02 * torch.randn(len(b), HIST, 4)
+            noise = 0.02 * torch.randn(len(b), hist, 4)
             noise[:, -1] = 0
-            x[:, :HIST * 4] += noise.reshape(len(b), -1)
-            o = m(x)
-            mu, lv = o[:, :N_OUT], o[:, N_OUT:]
-            loss = (0.5 * (lv + (Yt[b] - mu) ** 2 * torch.exp(-lv))).mean()
+            x[:, :hist * 4] += noise.reshape(len(b), -1)
+            loss = point_loss(m, x, Yt[b]) if point else nll(m, x, Yt[b])
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0)
             opt.step()
             sched.step()
         m.eval()
-        with torch.no_grad():
-            pv = m(torch.from_numpy(Xva))[:, :N_OUT].numpy()
+        pv = predict_all(m, Xva)[0][:, :N_OUT]
         err = errors(pv, Yva, Sva)
         score = float(np.mean(err["centre_err_sizes"]))
-        log(f"  epoch {ep} loss {float(loss):.4f} val centre err (sizes) {err['centre_err_sizes']} ({time.time() - t0:.0f} s)")
+        log(f"  epoch {ep} loss {float(loss):.4f} val centre err (sizes, most likely trajectory) "
+            f"{err['centre_err_sizes']} ({time.time() - t0:.0f} s)")
         if score < best:
             best, state = score, {k: v.clone() for k, v in m.state_dict().items()}
     m.load_state_dict(state)
@@ -234,17 +303,66 @@ def train(Xtr, Ytr, Xva, Yva, Sva, epochs=25, seed=0, log=print):
 def export(model, out: Path):
     import coremltools as ct
     import torch
-    x = torch.zeros(1, N_IN)
+    n_in = model.x_mu.shape[0]
+    x = torch.zeros(1, n_in)
     prog = torch.export.export(model, (x,)).run_decompositions({})
-    ml = ct.convert(prog, inputs=[ct.TensorType(name="history", shape=(1, N_IN))],
+    ml = ct.convert(prog, inputs=[ct.TensorType(name="history", shape=(1, n_in))],
                     outputs=[ct.TensorType(name="motion")], convert_to="mlprogram",
                     minimum_deployment_target=ct.target.iOS18, compute_precision=ct.precision.FLOAT32)
-    ml.short_description = ("LumaMotion: subject box over the last second (15 Hz) -> box in 0.2/0.4/0.6/1.0 s "
-                            "with uncertainty (training/hf/train_motion.py)")
+    h = (n_in - 4) // 4
+    ml.short_description = (f"LumaMotion: subject box over the last {h / 15:.2f} s (15 Hz) -> its most likely box in "
+                            "0.2/0.4/0.6/1.0 s with uncertainty (training/hf/train_motion.py)")
     ml.author = "Luma training/hf"
-    ml.user_defined_metadata["layout"] = "history[68]: 16 x (dx, dy, log w/w0, log h/h0) + (x/aspect, y, log s, log w/h); motion[24]: mean[4][3] then logvar[4][3]"
+    ml.user_defined_metadata["layout"] = (f"history[{n_in}]: {h} x (dx, dy, log w/w0, log h/h0) + (x/aspect, y, log s, "
+                                          "log w/h); motion[24]: mean[4][3] then logvar[4][3]")
     ml.save(str(out))
     return {"out": str(out)}
+
+
+def build_ensemble(members):
+    """Members (built LumaMotion models, same history) -> one module: the average of their point
+    predictions (mixtures contribute their probability-weighted mean), variance = mean variance +
+    the members' spread. Same input / output layout as one LumaMotion."""
+    import torch
+    import torch.nn as nn
+
+    class Ensemble(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.members = nn.ModuleList(members)
+            self.register_buffer("x_mu", members[0].x_mu.clone())  # input size, for export
+
+        def forward(self, x):
+            means, variances = [], []
+            for m in self.members:
+                mu, lv, logit = m.mixture(x)
+                p = torch.softmax(logit, 1).unsqueeze(-1)
+                mean = (mu * p).sum(1)
+                means.append(mean)
+                variances.append((p * (torch.exp(lv) + (mu - mean.unsqueeze(1)) ** 2)).sum(1))
+            means = torch.stack(means)
+            mean = means.mean(0)
+            var = torch.stack(variances).mean(0) + ((means - mean) ** 2).mean(0)
+            return torch.cat([mean, torch.log(var)], 1)
+
+    return Ensemble().eval()
+
+
+def load_checkpoint(path: Path):
+    import torch
+    ck = torch.load(path, weights_only=False)
+    if "ensemble" in ck:
+        ms = []
+        for c in ck["members"]:
+            m = build_model(c.get("hidden", 256), c.get("blocks", 3), c.get("modes", 1), c.get("hist", 16) * 4 + 4)
+            m.load_state_dict(c["state"])
+            ms.append(m.eval())
+        hists = {c.get("hist", 16) for c in ck["members"]}
+        assert len(hists) == 1, "ensemble members must share the history length"
+        return build_ensemble(ms), {"hist": hists.pop(), "ensemble": ck["ensemble"]}
+    m = build_model(ck.get("hidden", 256), ck.get("blocks", 3), ck.get("modes", 1), ck.get("hist", 16) * 4 + 4)
+    m.load_state_dict(ck["state"])
+    return m.eval(), ck
 
 
 def main(argv):
@@ -252,17 +370,30 @@ def main(argv):
     ap.add_argument("--data", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--epochs", type=int, default=25)
+    ap.add_argument("--hist", type=int, default=16, help="history steps at 15 Hz (16 = 1.07 s)")
+    ap.add_argument("--modes", type=int, default=1, help="trajectory modes (1 = a single Gaussian)")
+    ap.add_argument("--hidden", type=int, default=256)
+    ap.add_argument("--point", action="store_true",
+                    help="train the point prediction on the reported error (distance) instead of the NLL")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--blocks", type=int, default=3)
+    ap.add_argument("--compare", type=Path, help="an earlier motion.pt, scored on the same test anchors")
+    ap.add_argument("--anchor-hist", type=int, default=0,
+                    help="build samples needing this much history (so runs with different --hist share anchors)")
+    ap.add_argument("--sources", nargs="+", default=["lasot", "dancetrack", "got10k"])
     ap.add_argument("--export", type=Path, help="also export the Core ML model here")
-    ap.add_argument("--from-checkpoint", action="store_true", help="export runs/motion/motion.pt without training")
+    ap.add_argument("--from-checkpoint", action="store_true", help="export <out>/motion.pt without training")
     args = ap.parse_args(argv)
     import torch
     args.out.mkdir(parents=True, exist_ok=True)
     if args.from_checkpoint:
-        m = build_model()
-        m.load_state_dict(torch.load(args.out / "motion.pt", weights_only=False)["state"])
-        print(json.dumps(export(m.eval(), args.export)))
+        m, _ = load_checkpoint(args.out / "motion.pt")
+        print(json.dumps(export(m, args.export)))
         return 0
-    tracks = load(args.data)
+    old = load_checkpoint(args.compare) if args.compare else None
+    hist_max = max(args.hist, old[1].get("hist", 16) if old else 0, args.anchor_hist)
+    set_hist(hist_max)
+    tracks = load(args.data, args.sources)
     # validation: 10 % of the training tracks by name (the test tracks are only scored once)
     import zlib
     for t in tracks:
@@ -272,31 +403,53 @@ def main(argv):
     Xtr, Ytr, _, _ = make_samples(tracks, "train", stride=3, speed=(0.75, 1.0, 1.33), flip=True)
     Xva, Yva, Sva, _ = make_samples(tracks, "val", stride=4)
     Xte, Yte, Ste, mte = make_samples(tracks, "test", stride=4)
+    # every model sees the same anchors (those with hist_max of history), cut to its own history
+    Xtr, Xva, Xte_h = slice_hist(Xtr, args.hist), slice_hist(Xva, args.hist), slice_hist(Xte, args.hist)
     print(f"samples: train {len(Xtr)} val {len(Xva)} test {len(Xte)} ({time.time() - t0:.0f} s)", flush=True)
-    m = train(Xtr, Ytr, Xva, Yva, Sva, epochs=args.epochs)
-    with torch.no_grad():
-        o = m(torch.from_numpy(Xte)).numpy()
-    report = {"horizons_s": [h * DT for h in HORIZONS], "test": {"LumaMotion": errors(o[:, :N_OUT], Yte, Ste)},
-              "samples": {"train": len(Xtr), "val": len(Xva), "test": len(Xte)}}
-    for name, p in baselines(Xte).items():
-        report["test"][name] = errors(p, Yte, Ste)
-    # by source
+    set_hist(args.hist)
+    if args.point and args.modes != 1:
+        raise SystemExit("--point needs --modes 1")
+    m = train(Xtr, Ytr, Xva, Yva, Sva, epochs=args.epochs, hidden=args.hidden, blocks=args.blocks, modes=args.modes,
+              point=args.point, seed=args.seed)
+    o, mean, mus, ps = predict_all(m, Xte_h)
+    rep = {"horizons_s": [h * DT for h in HORIZONS], "config": vars(args) | {"data": str(args.data), "out": str(args.out),
+           "compare": str(args.compare), "export": str(args.export)},
+           "samples": {"train": len(Xtr), "val": len(Xva), "test": len(Xte)}, "test": {}}
+    rep["test"]["LumaMotion"] = errors(o[:, :N_OUT], Yte, Ste)
+    if args.modes > 1:
+        rep["test"]["LumaMotion_mixture_mean"] = errors(mean, Yte, Ste)
+        # best of the modes (an oracle: how much the alternatives cover)
+        y = Yte.reshape(len(Yte), 1, len(HORIZONS), 3)
+        mu = mus.reshape(len(mus), args.modes, len(HORIZONS), 3)
+        d = np.sqrt(((mu[..., :2] - y[..., :2]) ** 2).sum(-1)).mean(-1)
+        rep["test"]["LumaMotion_best_of_modes_oracle"] = errors(mus[np.arange(len(mus)), d.argmin(1)], Yte, Ste)
+        rep["mode_probability_mean"] = [round(float(v), 3) for v in np.sort(ps, 1)[:, ::-1].mean(0)]
+    if old:
+        om, ock = old
+        rep["test"]["previous_LumaMotion"] = errors(predict_all(om, slice_hist(Xte, ock.get("hist", 16)))[0][:, :N_OUT], Yte, Ste)
+    set_hist(16)
+    for name, p in baselines(slice_hist(Xte, 16)).items():
+        rep["test"][name] = errors(p, Yte, Ste)
     src = np.array([tracks[i]["src"] for i in mte])
-    report["test_by_source"] = {}
-    for s in np.unique(src):
-        k = src == s
-        report["test_by_source"][s] = {"LumaMotion": errors(o[k, :N_OUT], Yte[k], Ste[k]),
-                                       "const_velocity_0.2s": errors(baselines(Xte[k])["const_velocity_0.2s"], Yte[k], Ste[k]),
-                                       "n": int(k.sum())}
-    # calibration: share of true centres inside the predicted 1-sigma ellipse (ideal 0.39 for 2-D)
+    rep["test_by_source"] = {}
+    for s_ in np.unique(src):
+        k = src == s_
+        r = {"LumaMotion": errors(o[k, :N_OUT], Yte[k], Ste[k]), "n": int(k.sum()),
+             "const_velocity_0.2s": errors(baselines(slice_hist(Xte[k], 16))["const_velocity_0.2s"], Yte[k], Ste[k])}
+        if old:
+            r["previous_LumaMotion"] = errors(predict_all(om, slice_hist(Xte[k], ock.get("hist", 16)))[0][:, :N_OUT],
+                                              Yte[k], Ste[k])
+        rep["test_by_source"][s_] = r
+    # calibration of the most likely trajectory: share of true centres inside its 1-sigma ellipse
     lv = o[:, N_OUT:].reshape(-1, len(HORIZONS), 3)
-    mu = o[:, :N_OUT].reshape(-1, len(HORIZONS), 3)
-    y = Yte.reshape(-1, len(HORIZONS), 3)
-    z2 = ((y[:, :, :2] - mu[:, :, :2]) ** 2 / np.exp(lv[:, :, :2])).sum(-1)
-    report["test"]["LumaMotion"]["inside_1sigma"] = [round(float(v), 3) for v in (z2 < 1).mean(0)]
-    torch.save({"state": m.state_dict(), "hist": HIST, "dt": DT, "horizons": HORIZONS}, args.out / "motion.pt")
-    (args.out / "motion_metrics.json").write_text(json.dumps(report, indent=1))
-    print(json.dumps(report["test"], indent=1))
+    mu1 = o[:, :N_OUT].reshape(-1, len(HORIZONS), 3)
+    yy = Yte.reshape(-1, len(HORIZONS), 3)
+    z2 = ((yy[:, :, :2] - mu1[:, :, :2]) ** 2 / np.exp(lv[:, :, :2])).sum(-1)
+    rep["test"]["LumaMotion"]["inside_1sigma"] = [round(float(v), 3) for v in (z2 < 1).mean(0)]
+    torch.save({"state": m.state_dict(), "hist": args.hist, "dt": DT, "horizons": HORIZONS, "hidden": args.hidden,
+                "blocks": args.blocks, "modes": args.modes, "point": args.point}, args.out / "motion.pt")
+    (args.out / "motion_metrics.json").write_text(json.dumps(rep, indent=1))
+    print(json.dumps({k: rep["test"][k]["centre_err_sizes"] for k in rep["test"]}, indent=1))
     if args.export:
         print(json.dumps(export(m, args.export)))
     return 0

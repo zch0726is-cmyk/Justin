@@ -78,12 +78,10 @@ def reference(scene_head: Path | None, aesthetic_head: Path | None, out: Path,
         import transformers
         ref["depth"] = {"disparity_q": d[:, ::4, ::4].round(4).tolist(), "transformers": transformers.__version__}
     if motion:
-        from hf.train_motion import N_IN, build_model
-        m = build_model()
-        m.load_state_dict(torch.load(motion, map_location="cpu", weights_only=False)["state"])
-        m.eval()
+        from hf.train_motion import load_checkpoint
+        m, ck = load_checkpoint(motion)
         rng = np.random.default_rng(0)
-        xin = (rng.normal(size=(8, N_IN)) * 0.5).astype(np.float32)
+        xin = (rng.normal(size=(8, ck.get("hist", 16) * 4 + 4)) * 0.5).astype(np.float32)
         with torch.no_grad():
             y = m(torch.from_numpy(xin)).numpy()
         ref["motion"] = {"inputs": xin.round(5).tolist(), "outputs": y.round(5).tolist()}
